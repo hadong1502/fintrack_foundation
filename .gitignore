@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Data and models stay out of git
+*.avi
+*.mp4
+*.mov
+*.tif
+*.tiff
+*.h5
+*.pt
+*.pth
+*.pickle
+data/
+models/
+outputs/
+runs/
+
+# Agent and local files
+.devflow/
+.worktrees/
+.claude/settings.local.json
+.env
