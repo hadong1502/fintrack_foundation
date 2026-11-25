@@ -281,11 +281,18 @@ class Project:
 
     def annotation_settings(self) -> AnnotationSettings:
         """The saved annotation settings; AnnotationSettings(filters=DEFAULT_FILTERS) if unset."""
-        raise NotImplementedError("implemented by ticket #7")
+        from fintrack.core.annotate import AnnotationSettings  # lazy: annotate imports project-side types
+        from fintrack.core.filters import DEFAULT_FILTERS
+
+        raw = self._data.get("annotation_settings")
+        if not raw:
+            return AnnotationSettings(filters=DEFAULT_FILTERS)
+        return AnnotationSettings.from_dict(raw)
 
     def set_annotation_settings(self, settings: AnnotationSettings) -> None:
         """Store the settings and save the project file."""
-        raise NotImplementedError("implemented by ticket #7")
+        self._data["annotation_settings"] = settings.to_dict()
+        self._changed()
 
     def labels(self, video_id: str) -> dict[int, Pose]:
         """frame -> label."""
