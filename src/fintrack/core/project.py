@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from fintrack import __version__
+from .errors import ProjectError, VideoError
+from .video import VIDEO_EXTENSIONS, VideoSource
+
 if TYPE_CHECKING:
     from fintrack.core.recipe import AdjustmentRecipe
     from fintrack.core.types import Pose
-    from fintrack.core.video import VideoSource
 
 PROJECT_SCHEMA_VERSION: int = 1
 PROJECT_FILE = "fintrack_project.json"
@@ -34,43 +40,167 @@ class Project:
     folder: Path
     name: str
 
+    def __init__(self, folder: Path, data: dict):
+        self.folder = folder
+        self._data = data
+        self.name = data["name"]
+
     @classmethod
     def create(cls, folder: str | os.PathLike, name: str | None = None) -> Project:
-        """ProjectError if the folder already holds a non-empty project."""
-        raise NotImplementedError("implemented by ticket #3")
+        """ProjectError if the folder already holds a project."""
+        folder = Path(folder)
+        file = folder / PROJECT_FILE
+        if file.exists():
+            raise ProjectError(f"A project already exists here: {file}")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ProjectError(f"Cannot create project folder {folder}: {exc}") from exc
+        data = {
+            "schema_version": PROJECT_SCHEMA_VERSION,
+            "app_version": __version__,
+            "name": name if name is not None else folder.resolve().name,
+            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "videos": [],
+        }
+        project = cls(folder, data)
+        project.save()
+        return project
 
     @classmethod
     def open(cls, folder: str | os.PathLike) -> Project:
         """ProjectError if the folder is not a project or has a newer schema."""
-        raise NotImplementedError("implemented by ticket #3")
+        folder = Path(folder)
+        file = folder / PROJECT_FILE
+        try:
+            text = file.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raise ProjectError(f"Not a fintrack project (file not found): {file}") from None
+        except OSError as exc:
+            raise ProjectError(f"Cannot read project file {file}: {exc}") from exc
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise ProjectError(f"Project file is not valid JSON: {file} ({exc})") from exc
+        if not isinstance(data, dict) or "schema_version" not in data:
+            raise ProjectError(f"Not a fintrack project file (no schema_version): {file}")
+        version = data["schema_version"]
+        if not isinstance(version, int) or isinstance(version, bool):
+            raise ProjectError(f"Invalid schema_version in project file: {file}")
+        if version > PROJECT_SCHEMA_VERSION:
+            raise ProjectError(
+                f"This project was made by a newer fintrack (schema {version}, this version reads "
+                f"{PROJECT_SCHEMA_VERSION}): {file}"
+            )
+        data.setdefault("name", folder.resolve().name)
+        if not isinstance(data.get("videos"), list):
+            data["videos"] = []
+        return cls(folder, data)
 
     def save(self) -> None:
-        raise NotImplementedError("implemented by ticket #3")
+        self._data["name"] = self.name
+        file = self.folder / PROJECT_FILE
+        fd, tmp = tempfile.mkstemp(dir=self.folder, prefix=PROJECT_FILE + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(self._data, fh, indent=2, ensure_ascii=False)
+            os.replace(tmp, file)
+        except OSError as exc:
+            Path(tmp).unlink(missing_ok=True)
+            raise ProjectError(f"Cannot save project file {file}: {exc}") from exc
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    def _raw(self, video_id: str) -> dict:
+        for rec in self._data["videos"]:
+            if rec["video_id"] == video_id:
+                return rec
+        raise KeyError(video_id)
+
+    @staticmethod
+    def _entry(rec: dict) -> VideoEntry:
+        path = Path(rec["path"])
+        return VideoEntry(
+            video_id=rec["video_id"],
+            path=path,
+            missing=not path.exists(),
+            n_frames=int(rec.get("n_frames", 0)),
+            fps=float(rec.get("fps", 0.0)),
+            width=int(rec.get("width", 0)),
+            height=int(rec.get("height", 0)),
+        )
+
+    @staticmethod
+    def _checked_metadata(path: Path) -> dict:
+        """Resolved-path validation plus metadata; VideoError naming the path on any failure."""
+        if not path.is_file():
+            raise VideoError(f"Video not found: {path}")
+        if path.suffix.lower() not in VIDEO_EXTENSIONS:
+            raise VideoError(f"Unsupported video type: {path} (supported: {', '.join(VIDEO_EXTENSIONS)})")
+        with VideoSource(path) as src:
+            return {
+                "path": str(path),
+                "n_frames": int(src.n_frames),
+                "fps": float(src.fps),
+                "width": int(src.width),
+                "height": int(src.height),
+            }
 
     def videos(self) -> list[VideoEntry]:
-        raise NotImplementedError("implemented by ticket #3")
+        return [self._entry(r) for r in self._data["videos"]]
+
+    def video(self, video_id: str) -> VideoEntry:
+        return self._entry(self._raw(video_id))
 
     def add_videos(self, paths: Iterable[str | os.PathLike]) -> list[str]:
         """Returns the video_ids; skips duplicates."""
-        raise NotImplementedError("implemented by ticket #3")
+        known = {os.path.normcase(r["path"]) for r in self._data["videos"]}
+        ids = {r["video_id"] for r in self._data["videos"]}
+        staged: list[dict] = []
+        for raw in paths:
+            path = Path(raw).resolve()
+            key = os.path.normcase(str(path))
+            if key in known:
+                continue
+            rec = self._checked_metadata(path)
+            known.add(key)
+            stem = path.stem
+            vid, n = stem, 2
+            while vid in ids:
+                vid = f"{stem}_{n}"
+                n += 1
+            ids.add(vid)
+            staged.append({"video_id": vid, **rec})
+        if staged:
+            self._data["videos"].extend(staged)
+            self._changed()
+        return [r["video_id"] for r in staged]
 
     def remove_video(self, video_id: str) -> None:
-        raise NotImplementedError("implemented by ticket #3")
+        rec = self._raw(video_id)
+        self._data["videos"].remove(rec)
+        for value in self._data.values():
+            if isinstance(value, dict):
+                value.pop(video_id, None)
+        self._changed()
 
     def relink_video(self, video_id: str, new_path: str | os.PathLike) -> None:
-        raise NotImplementedError("implemented by ticket #3")
+        rec = self._raw(video_id)
+        rec.update(self._checked_metadata(Path(new_path).resolve()))
+        self._changed()
 
     def open_video(self, video_id: str) -> VideoSource:
-        raise NotImplementedError("implemented by ticket #3")
-
-    def video(self, video_id: str) -> VideoEntry:
-        raise NotImplementedError("implemented by ticket #3")
+        path = Path(self._raw(video_id)["path"])
+        if not path.exists():
+            raise VideoError(f"Video not found: {path}. Use Relocate to point to its new location.")
+        return VideoSource(path)
 
     def _section(self, name: str) -> dict:
-        raise NotImplementedError("implemented by ticket #3")
+        return self._data.setdefault(name, {})
 
     def _changed(self) -> None:
-        raise NotImplementedError("implemented by ticket #3")
+        self.save()
 
     def recipe(self, video_id: str) -> AdjustmentRecipe:
         """The video's recipe; identity if unset."""
