@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from fintrack.ui.main_window import MainWindow
+from fintrack.ui.recipe_panel import RecipePanel
 from fintrack.ui.start_dialog import StartDialog
 from fintrack.ui.video_list import VideoListWidget
 from fintrack.ui.workspace import VideoWorkspace
 
-__all__ = ["MainWindow", "StartDialog", "VideoListWidget", "VideoWorkspace"]
+__all__ = ["MainWindow", "RecipePanel", "StartDialog", "VideoListWidget", "VideoWorkspace"]

@@ -4,46 +4,178 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QCheckBox, QPushButton, QSlider, QSpinBox, QWidget
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from fintrack.core import AdjustmentRecipe, Project
 
+_MAX_PIXELS = 100_000
+
 
 class RecipePanel(QWidget):
+    """Edits the recipe of the current video; every change is saved to the project and announced."""
+
     recipeChanged = Signal(object)  # AdjustmentRecipe, emitted after every control change
 
-    # controls (attribute names fixed for tests): brightness_slider, contrast_slider, gamma_slider, clahe_slider
-    # (QSlider); invert_box, motion_box, crop_box (QCheckBox); crop_x, crop_y, crop_w, crop_h (QSpinBox);
-    # reset_button, apply_ticked_button (QPushButton).
-    brightness_slider: QSlider
-    contrast_slider: QSlider
-    gamma_slider: QSlider
-    clahe_slider: QSlider
-    invert_box: QCheckBox
-    motion_box: QCheckBox
-    crop_box: QCheckBox
-    crop_x: QSpinBox
-    crop_y: QSpinBox
-    crop_w: QSpinBox
-    crop_h: QSpinBox
-    reset_button: QPushButton
-    apply_ticked_button: QPushButton
-
     def __init__(self, project: Project, parent=None):
-        raise NotImplementedError("implemented by ticket #4")
+        super().__init__(parent)
+        self._project = project
+        self._video_id: str | None = None
+
+        self.brightness_slider = self._slider(-100, 100, 0)
+        self.contrast_slider = self._slider(20, 500, 100)
+        self.gamma_slider = self._slider(20, 500, 100)
+        self.clahe_slider = self._slider(0, 100, 0)
+        self.invert_box = QCheckBox("Invert")
+        self.motion_box = QCheckBox("Motion view")
+        self.crop_box = QCheckBox("Crop")
+        self.crop_x = self._spin(0)
+        self.crop_y = self._spin(0)
+        self.crop_w = self._spin(1)
+        self.crop_h = self._spin(1)
+        self.reset_button = QPushButton("Reset")
+        self.apply_ticked_button = QPushButton("Apply to ticked videos")
+
+        form = QFormLayout()
+        self._value_labels: list[tuple[QSlider, QLabel, float]] = []
+        for text, slider, scale in (
+            ("Brightness", self.brightness_slider, 1),
+            ("Contrast", self.contrast_slider, 100),
+            ("Gamma", self.gamma_slider, 100),
+            ("Local contrast", self.clahe_slider, 10),
+        ):
+            label = QLabel()
+            label.setMinimumWidth(36)
+            self._value_labels.append((slider, label, scale))
+            row = QHBoxLayout()
+            row.addWidget(slider, 1)
+            row.addWidget(label)
+            form.addRow(text, row)
+
+        crop_row = QHBoxLayout()
+        for name, spin in (("x", self.crop_x), ("y", self.crop_y), ("w", self.crop_w), ("h", self.crop_h)):
+            crop_row.addWidget(QLabel(name))
+            crop_row.addWidget(spin)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(self.invert_box)
+        layout.addWidget(self.motion_box)
+        layout.addWidget(self.crop_box)
+        layout.addLayout(crop_row)
+        layout.addWidget(self.reset_button)
+        layout.addWidget(self.apply_ticked_button)
+
+        for slider in (self.brightness_slider, self.contrast_slider, self.gamma_slider, self.clahe_slider):
+            slider.valueChanged.connect(self._on_control_changed)
+        for box in (self.invert_box, self.motion_box, self.crop_box):
+            box.toggled.connect(self._on_control_changed)
+        for spin in (self.crop_x, self.crop_y, self.crop_w, self.crop_h):
+            spin.valueChanged.connect(self._on_control_changed)
+        self.reset_button.clicked.connect(lambda: self.set_recipe(AdjustmentRecipe()))
+
+        self._update_value_labels()
+        self.set_video(None)
+
+    @staticmethod
+    def _slider(low: int, high: int, value: int) -> QSlider:
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(low, high)
+        slider.setValue(value)
+        return slider
+
+    @staticmethod
+    def _spin(minimum: int) -> QSpinBox:
+        spin = QSpinBox()
+        spin.setRange(minimum, _MAX_PIXELS)
+        spin.setValue(minimum)
+        return spin
+
+    def _controls(self) -> list[QWidget]:
+        return [
+            self.brightness_slider, self.contrast_slider, self.gamma_slider, self.clahe_slider,
+            self.invert_box, self.motion_box, self.crop_box,
+            self.crop_x, self.crop_y, self.crop_w, self.crop_h,
+            self.reset_button, self.apply_ticked_button,
+        ]  # fmt: skip
+
+    def _update_value_labels(self) -> None:
+        for slider, label, scale in self._value_labels:
+            label.setText(f"{slider.value() / scale:g}")
+
+    def _load(self, recipe: AdjustmentRecipe) -> None:
+        """Put `recipe` into the controls without saving or emitting."""
+        blockers = [QSignalBlocker(w) for w in self._controls()]
+        self.brightness_slider.setValue(round(recipe.brightness))
+        self.contrast_slider.setValue(round(recipe.contrast * 100))
+        self.gamma_slider.setValue(round(recipe.gamma * 100))
+        self.clahe_slider.setValue(round(recipe.clahe * 10))
+        self.invert_box.setChecked(recipe.invert)
+        self.motion_box.setChecked(recipe.motion_view)
+        self.crop_box.setChecked(recipe.crop is not None)
+        if recipe.crop is not None:
+            x, y, w, h = recipe.crop
+            self.crop_x.setValue(x)
+            self.crop_y.setValue(y)
+            self.crop_w.setValue(w)
+            self.crop_h.setValue(h)
+        del blockers
+        self._update_value_labels()
 
     def set_video(self, video_id: str | None) -> None:
         """Load project.recipe(id) into the controls; None disables them."""
-        raise NotImplementedError("implemented by ticket #4")
+        self._video_id = video_id
+        for w in self._controls():
+            w.setEnabled(video_id is not None)
+        if video_id is None:
+            return
+        recipe = self._project.recipe(video_id)
+        self._load(recipe)
+        if recipe.crop is None:  # offer the full frame as the starting crop
+            entry = self._project.video(video_id)
+            blockers = [QSignalBlocker(w) for w in (self.crop_x, self.crop_y, self.crop_w, self.crop_h)]
+            self.crop_x.setValue(0)
+            self.crop_y.setValue(0)
+            self.crop_w.setValue(max(entry.width, 1))
+            self.crop_h.setValue(max(entry.height, 1))
+            del blockers
 
     def recipe(self) -> AdjustmentRecipe:
-        raise NotImplementedError("implemented by ticket #4")
+        crop = None
+        if self.crop_box.isChecked():
+            crop = (self.crop_x.value(), self.crop_y.value(), self.crop_w.value(), self.crop_h.value())
+        return AdjustmentRecipe(
+            brightness=float(self.brightness_slider.value()),
+            contrast=self.contrast_slider.value() / 100,
+            gamma=self.gamma_slider.value() / 100,
+            clahe=self.clahe_slider.value() / 10,
+            invert=self.invert_box.isChecked(),
+            motion_view=self.motion_box.isChecked(),
+            crop=crop,
+        )
 
     def set_recipe(self, recipe: AdjustmentRecipe) -> None:
         """Update the controls, save for the current video, emit recipeChanged."""
-        raise NotImplementedError("implemented by ticket #4")
+        self._load(recipe)
+        self._on_control_changed()
+
+    def _on_control_changed(self, *_args) -> None:
+        self._update_value_labels()
+        recipe = self.recipe()
+        if self._video_id is not None and recipe != self._project.recipe(self._video_id):
+            self._project.set_recipe([self._video_id], recipe)
+        self.recipeChanged.emit(recipe)
 
     def apply_to(self, video_ids: Iterable[str]) -> None:
         """project.set_recipe(ids, self.recipe())."""
-        raise NotImplementedError("implemented by ticket #4")
+        self._project.set_recipe(video_ids, self.recipe())
