@@ -41,6 +41,7 @@ class DemoPanel(QWidget):
         self.library = library
         self.device = device
         self._factory = predictor_factory
+        self._busy = False
         self._predictors: dict[tuple[str, str | None], Predictor] = {}
         self.overlay = PoseOverlay(workspace.player.view.overlay_scene)
 
@@ -54,7 +55,7 @@ class DemoPanel(QWidget):
         layout.addWidget(self.status_label)
 
         self.demo_button.clicked.connect(self.run_demo)
-        self.model_box.currentIndexChanged.connect(self._update_state)
+        self.model_box.currentIndexChanged.connect(self.clear)
         workspace.player.frameChanged.connect(self.clear)
         workspace.videos.currentVideoChanged.connect(self.clear)
         workspace.recipe_panel.recipeChanged.connect(self.clear)
@@ -72,20 +73,30 @@ class DemoPanel(QWidget):
         if want in names:
             self.model_box.setCurrentIndex(names.index(want))
         self.model_box.blockSignals(False)
+        self.overlay.clear()
         for key in [k for k in self._predictors if k[0] not in names]:
             del self._predictors[key]
         self._update_state()
 
     def _update_state(self, *_args) -> None:
+        ws = self.workspace
+        video_id = ws.videos.current_id()
         if self.model_box.count() == 0:
-            self.demo_button.setEnabled(False)
-            self.status_label.setText(NO_MODEL_MSG)
-        elif self.workspace.current_source() is None:
-            self.demo_button.setEnabled(False)
-            self.status_label.setText("Select a video to run the demo.")
+            message = NO_MODEL_MSG
+        elif ws.current_source() is None:
+            message = "Select a video to run the demo."
+            if video_id is not None:
+                try:
+                    entry = ws.project.video(video_id)
+                except KeyError:
+                    entry = None
+                if entry is not None and entry.missing:
+                    message = f"Video file is missing: {entry.path}"
         else:
-            self.demo_button.setEnabled(True)
-            self.status_label.setText("")
+            message = ""
+        self.demo_button.setEnabled(not message and not self._busy)
+        if not self._busy:
+            self.status_label.setText(message)
 
     def clear(self, *_args) -> None:
         self.overlay.clear()
@@ -105,15 +116,30 @@ class DemoPanel(QWidget):
             self.clear()
             return
         ws = self.workspace
-        source, video_id = ws.current_source(), ws.videos.current_id()
         name = self.model_box.currentText()
-        if source is None or video_id is None or not name:
+        if ws.current_source() is None or not name:
             self._update_state()
             return
+        self._busy = True  # processEvents during the model load must not start a second demo
+        self.demo_button.setEnabled(False)
+        try:
+            self._run(name)
+        finally:
+            self._busy = False
+            self.demo_button.setEnabled(
+                self.model_box.count() > 0 and self.workspace.current_source() is not None
+            )
+
+    def _run(self, name: str) -> None:
+        ws = self.workspace
         try:
             predictor = self._predictor(name)
         except Exception as exc:  # ModelError or any load failure: show it, never raise out of a slot
             self.status_label.setText(f"Could not load model {name!r}: {exc}")
+            return
+        source, video_id = ws.current_source(), ws.videos.current_id()  # re-read: events ran during the load
+        if source is None or video_id is None or name != self.model_box.currentText():
+            self._update_state()
             return
         recipe = ws.recipe_panel.recipe()
         frame = ws.player.current_frame

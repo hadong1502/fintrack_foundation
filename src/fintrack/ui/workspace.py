@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from fintrack.core import Project, VideoError, VideoSource, apply_recipe
@@ -12,6 +13,8 @@ from fintrack.ui.video_list import VideoListWidget
 
 class VideoWorkspace(QWidget):
     """Owns the open `VideoSource` of the selected video and feeds it to the player."""
+
+    sourceChanged = Signal()  # after a video selection has been handled and `current_source()` is up to date
 
     def __init__(self, project: Project, parent=None, *, library=None, device=None, demo: bool = False):
         super().__init__(parent)
@@ -28,6 +31,7 @@ class VideoWorkspace(QWidget):
             from fintrack.ui.demo_panel import DemoPanel
 
             self.demo_panel = DemoPanel(self, library, device)
+            self.sourceChanged.connect(self.demo_panel.clear)
             self.side_panel.addWidget(self.demo_panel)
 
         layout = QHBoxLayout(self)
@@ -87,6 +91,10 @@ class VideoWorkspace(QWidget):
         self.videos.warning_label.setVisible(True)
 
     def _on_video_selected(self, video_id: str | None) -> None:
+        self._open_selected(video_id)
+        self.sourceChanged.emit()
+
+    def _open_selected(self, video_id: str | None) -> None:
         self.player.set_video(None)
         self._close_source()
         self.recipe_panel.set_video(video_id if video_id is not None and self._known(video_id) else None)
