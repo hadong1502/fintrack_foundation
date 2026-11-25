@@ -78,6 +78,9 @@ class DemoPanel(QWidget):
         workspace.recipe_panel.recipeChanged.connect(self.clear)
         self.refresh_models()
 
+    def set_filters(self, tail_chain: bool, filters: FilterSettings | None) -> None:
+        raise NotImplementedError("ticket #7 task 3")
+
     def refresh_models(self) -> None:
         """Reload the model names, keeping the selection when it still exists (else the default)."""
         keep = self.model_box.currentText()

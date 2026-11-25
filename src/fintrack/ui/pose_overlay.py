@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPen
 from PySide6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsScene
@@ -18,7 +19,9 @@ class PoseOverlay:
         self._scene = scene
         self.items: list[QGraphicsItem] = []
 
-    def show(self, pose: Pose, origin: tuple[float, float] = (0.0, 0.0)) -> None:
+    def show(self, pose: Pose, origin: tuple[float, float] = (0.0, 0.0), flagged: np.ndarray | None = None) -> None:
+        if flagged is not None:
+            raise NotImplementedError("flagged points: ticket #7 task 3")
         self.clear()
         visible = pose.visible
         points = {

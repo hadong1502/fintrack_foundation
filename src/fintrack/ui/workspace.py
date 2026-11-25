@@ -22,6 +22,7 @@ class VideoWorkspace(QWidget):
         self.project = project
         self.selection_panel = None  # a FrameSelectionPanel when selection=True (ticket #9)
         self.demo_panel = None  # a DemoPanel when demo=True and a library is given (ticket #6)
+        self.filter_panel = None  # a FilterPanel exactly when demo_panel is not None (ticket #7)
         self._source: VideoSource | None = None
         self.videos = VideoListWidget(project, self)
         self.player = PlayerWidget(self)
