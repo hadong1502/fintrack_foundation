@@ -128,6 +128,8 @@ def _filters_off(f: FilterSettings) -> bool:
 def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progress, cancel, box, batch_size, device, scorer):
     """Annotate one video and return its output files. Raises _Cancelled. Temporary files are removed on any exit."""
     name = Path(path).name
+    keys = ("h5", "csv", "json") + (("labeled",) if settings.labeled_video else ()) + (("quality",) if settings.quality_report else ())
+    _check_replaceable(paths, keys)  # fail before any inference when an old output is locked
 
     scale = 0.8 if settings.labeled_video else 1.0  # the labeled video takes the last 0.2 of the video
 
@@ -157,20 +159,37 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
                 raise
         box.value.batch_size = bs
 
-        poses = []  # only poses are kept, never frames or score maps
+        poses: list = [None] * total  # only poses are kept, never frames or score maps; None = unreadable frame
+        unreadable: list[int] = []
         for start in range(0, total, bs):
             report(start, total)
             if cancel is not None and cancel.cancelled:
                 raise _Cancelled
-            chunk = [apply_recipe(video.frame(i), recipe, background) for i in range(start, min(start + bs, total))]
-            for pr in box.value.predict(chunk, return_scoremaps=settings.tail_chain, offset=offset):
-                poses.append(tail_chain_search(pr.scoremaps) if settings.tail_chain else pr.pose)
+            chunk, idx = [], []
+            for i in range(start, min(start + bs, total)):
+                try:
+                    raw = video.frame(i)
+                except Exception:  # noqa: BLE001  (a damaged tail or a bad frame: NaN row, skipped for prediction)
+                    unreadable.append(i)
+                    continue
+                chunk.append(apply_recipe(raw, recipe, background))
+                idx.append(i)
+            if not chunk:
+                continue
+            for i, pr in zip(idx, box.value.predict(chunk, return_scoremaps=settings.tail_chain, offset=offset)):
+                poses[i] = tail_chain_search(pr.scoremaps) if settings.tail_chain else pr.pose
         report(total, total)
         if cancel is not None and cancel.cancelled:  # cancelled during the last batch: discard the video
             raise _Cancelled
+        if len(unreadable) >= total:
+            raise OSError("No frame could be read")
 
-    xy = np.stack([np.asarray(p.xy, dtype=float) for p in poses])
-    lik = np.stack([np.asarray(p.likelihood, dtype=float) for p in poses])
+    n_kp = next(np.asarray(p.xy).shape[0] for p in poses if p is not None)
+    nan_xy, nan_lik = np.full((n_kp, 2), np.nan), np.full(n_kp, np.nan)
+    poses = [(np.asarray(p.xy, dtype=float), np.asarray(p.likelihood, dtype=float)) if p is not None else (nan_xy, nan_lik)
+             for p in poses]
+    xy = np.stack([p[0] for p in poses])
+    lik = np.stack([p[1] for p in poses])
     track = PoseTrack(frames=np.arange(total, dtype=np.int64), xy=xy, likelihood=lik)
     flags = np.zeros(lik.shape, dtype=bool)
     if not _filters_off(settings.filters):
@@ -179,11 +198,6 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
     table = pose_table(track, scorer)
 
     dev = getattr(box.value, "device", None)
-    keys = ("h5", "csv", "json")
-    if settings.labeled_video:
-        keys += ("labeled",)
-    if settings.quality_report:
-        keys += ("quality",)
     record = {
         "video": str(Path(path).resolve()),
         "model": {"name": model.name, "parent": model.parent, "created": model.created},
@@ -197,11 +211,13 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
         "scorer": scorer,
         "outputs": [paths[k].name for k in keys],
         "gap_filled_likelihood": GAP_FILLED_LIKELIHOOD,
+        "unreadable_frames": unreadable,
     }
     parts = {k: paths[k].with_name(paths[k].name + ".part") for k in keys}
     if "labeled" in parts:  # OpenCV picks the container from the extension, so keep .mp4 last
         parts["labeled"] = paths["labeled"].with_name(paths["labeled"].stem + ".part.mp4")
     renamed: list[Path] = []
+    olds: list[tuple[Path, Path]] = []
     try:
         if settings.labeled_video:
 
@@ -213,23 +229,68 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
                 write_labeled_video(video, track, flags, parts["labeled"], labeled_progress, cancel)
         if settings.quality_report:
             with VideoSource(path) as video:
-                write_quality_report(video, track, flags, parts["quality"], f"FinTrack quality report: {name} ({model.name})")
+                write_quality_report(video, track, flags, parts["quality"], f"FinTrack quality report: {name} ({model.name})", filters=settings.filters)
         if cancel is not None and cancel.cancelled:
             raise _Cancelled
         table.to_hdf(parts["h5"], key="df_with_missing", format="table", mode="w")
         table.to_csv(parts["csv"])
         parts["json"].write_text(json.dumps(record, indent=2), encoding="utf-8")
+        for k in keys:  # old results move aside first, so a failure can put them back
+            if paths[k].exists():
+                old = _old_name(paths[k])
+                os.replace(paths[k], old)
+                olds.append((paths[k], old))
         for k in keys:
             os.replace(parts[k], paths[k])
             renamed.append(paths[k])
     except BaseException:
-        for done in renamed:  # a video either has all its files or none
+        for done in renamed:  # a video either has all its new files or keeps all its old ones
             done.unlink(missing_ok=True)
+        for final, old in olds:
+            try:
+                os.replace(old, final)
+            except OSError:
+                pass
         raise
+    else:
+        for _final, old in olds:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
     finally:
         for part in parts.values():
             part.unlink(missing_ok=True)
-    return tuple(paths[k] for k in keys)
+    return tuple(paths[k] for k in keys), unreadable
+
+
+def _old_name(path: Path) -> Path:
+    return path.with_name(path.name + ".old")
+
+
+def _check_replaceable(paths: dict[str, Path], keys) -> None:
+    """Raise OSError when an existing output cannot be moved aside (e.g. open in Excel); nothing is changed."""
+    for k in keys:
+        p = paths[k]
+        if not p.exists():
+            continue
+        old = _old_name(p)
+        try:
+            os.replace(p, old)
+        except OSError as err:
+            raise OSError(f"Cannot replace {p.name}: it is open in another program") from err
+        try:
+            os.replace(old, p)
+        except OSError as err:
+            raise OSError(f"Cannot replace {p.name}: it could not be restored after a test move ({_os_text(err)})") from err
+
+
+def _os_text(err: BaseException) -> str:
+    """One readable line for an error; OS errors without the doubled-backslash file names."""
+    if isinstance(err, OSError) and err.strerror:
+        text = " ".join(err.strerror.split())
+        return f"{text}: {Path(str(err.filename)).name}" if err.filename else text
+    return " ".join(str(err).split()) or type(err).__name__
 
 
 def annotate_videos(
@@ -281,12 +342,13 @@ def _check_output_dir(out: Path) -> str | None:
 def _run_videos(videos, all_paths, n, model, settings, progress, cancel, box, batch_size, device, scorer, results):
     for i, ((path, recipe), paths) in enumerate(zip(videos, all_paths)):
         try:
-            outputs = _annotate_one(i, n, path, recipe, model, paths, settings, progress, cancel, box, batch_size, device, scorer)
-            results.append(VideoResult(Path(path), True, outputs))
+            outputs, unreadable = _annotate_one(i, n, path, recipe, model, paths, settings, progress, cancel, box, batch_size, device, scorer)
+            warning = f"{len(unreadable)} unreadable frames" if unreadable else None
+            results.append(VideoResult(Path(path), True, outputs, warning))
         except _Cancelled:
             results.append(VideoResult(Path(path), False, error="cancelled"))
             return
         except Exception as err:
-            results.append(VideoResult(Path(path), False, error=f"{path}: {err}"))
+            results.append(VideoResult(Path(path), False, error=_os_text(err)))
         if progress is not None:
             progress(Progress((i + 1) / n, f"Video {i + 1}/{n} {Path(path).name}: done"))

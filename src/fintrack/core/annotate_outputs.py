@@ -35,12 +35,16 @@ def pose_table(track: PoseTrack, scorer: str) -> pandas.DataFrame:
     return pd.DataFrame(data.reshape(len(track.frames), -1), index=np.asarray(track.frames), columns=columns)
 
 
-def _draw_pose(img: np.ndarray, xy: np.ndarray, flagged: np.ndarray) -> None:
-    """Draw dots (hollow when flagged) and white skeleton lines on a BGR image, in place. NaN points are skipped."""
+def _draw_pose(
+    img: np.ndarray, xy: np.ndarray, flagged: np.ndarray, radius: int | None = None, ring_radius: int | None = None
+) -> None:
+    """Draw dots (rings when flagged) and white skeleton lines on a BGR image, in place. NaN points are skipped."""
     import cv2
 
     h, w = img.shape[:2]
-    radius = max(2, round(min(h, w) / 160))
+    if radius is None:
+        radius = max(2, round(min(h, w) / 160))
+    ring = radius if ring_radius is None else ring_radius
     pts = {}
     for k, name in enumerate(KEYPOINTS):
         x, y = xy[k]
@@ -52,7 +56,7 @@ def _draw_pose(img: np.ndarray, xy: np.ndarray, flagged: np.ndarray) -> None:
     for k, name in enumerate(KEYPOINTS):
         if name in pts:
             r, g, b = KEYPOINT_COLORS[name]  # RGB -> BGR for OpenCV
-            cv2.circle(img, pts[name], radius, (b, g, r), 1 if flagged[k] else -1, cv2.LINE_AA)
+            cv2.circle(img, pts[name], ring if flagged[k] else radius, (b, g, r), 2 if flagged[k] else -1, cv2.LINE_AA)
 
 
 def _bgr(frame: np.ndarray) -> np.ndarray:
@@ -83,7 +87,10 @@ def write_labeled_video(
         for i in range(total):
             if cancel is not None and cancel.cancelled:
                 raise Cancelled
-            img = _bgr(video.frame(i))
+            try:
+                img = _bgr(video.frame(i))
+            except Exception:  # noqa: BLE001  (unreadable frame: a black frame keeps the frame count)
+                img = np.zeros((video.height, video.width, 3), dtype=np.uint8)
             _draw_pose(img, track.xy[i], flags[i])
             writer.write(img)
             if progress is not None:
@@ -106,32 +113,84 @@ def frames_to_check(track: PoseTrack, flags: np.ndarray, n: int = 20) -> list[in
     return [int(track.frames[i]) for i in rows[:n]]
 
 
-def write_quality_report(video: VideoSource, track: PoseTrack, flags: np.ndarray, path: Path, title: str) -> None:
-    """One self-contained HTML file: summary, per-keypoint table, and thumbnails of the frames to check."""
+MIN_CROP = 64  # px, smallest side of a thumbnail crop
+CROP_MARGIN = 0.25  # of the keypoint box, added on every side
+
+
+def _crop_box(xy: np.ndarray, width: int, height: int) -> tuple[int, int, int, int]:
+    """(x0, y0, x1, y1) around the visible keypoints: their box plus a margin, at least MIN_CROP, inside the frame."""
+    ok = np.isfinite(xy).all(axis=1)
+    if not ok.any():
+        return 0, 0, width, height
+    pts = xy[ok]
+
+    def span(lo: float, hi: float, size: int) -> tuple[int, int]:
+        pad = (hi - lo) * CROP_MARGIN
+        lo, hi = lo - pad, hi + pad
+        if hi - lo < MIN_CROP:
+            mid = (lo + hi) / 2
+            lo, hi = mid - MIN_CROP / 2, mid + MIN_CROP / 2
+        length = min(hi - lo, size)
+        lo = min(max(lo, 0.0), size - length)  # slide inside the frame instead of shrinking
+        return int(np.floor(lo)), int(min(size, np.ceil(lo + length)))
+
+    x0, x1 = span(float(pts[:, 0].min()), float(pts[:, 0].max()), width)
+    y0, y1 = span(float(pts[:, 1].min()), float(pts[:, 1].max()), height)
+    return x0, y0, x1, y1
+
+
+def _thumbnail(img: np.ndarray, xy: np.ndarray, flagged: np.ndarray) -> np.ndarray:
+    """Crop around the fish, scale to THUMBNAIL_WIDTH, then draw the pose (dots radius 4, flagged rings radius 6)."""
+    import cv2
+
+    x0, y0, x1, y1 = _crop_box(xy, img.shape[1], img.shape[0])
+    crop = img[y0:y1, x0:x1]
+    scale = THUMBNAIL_WIDTH / crop.shape[1]
+    height = max(1, round(crop.shape[0] * scale))
+    thumb = cv2.resize(crop, (THUMBNAIL_WIDTH, height), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+    thumb = np.ascontiguousarray(thumb)
+    _draw_pose(thumb, (xy - np.array([x0, y0], float)) * scale, flagged, radius=4, ring_radius=6)
+    return thumb
+
+
+def write_quality_report(
+    video: VideoSource, track: PoseTrack, flags: np.ndarray, path: Path, title: str, *, filters=None
+) -> None:
+    """One self-contained HTML file: summary, per-keypoint table, legend and thumbnails of the frames to check.
+
+    `filters` (a FilterSettings) is listed in the report when given.
+    """
     import base64
     from html import escape
 
     import cv2
+
+    from fintrack.core.annotate import GAP_FILLED_LIKELIHOOD
 
     xy = np.asarray(track.xy, float)
     lik = np.asarray(track.likelihood, float)
     flags = np.asarray(flags, bool)
     n_frames = len(track.frames)
     row_of = {int(f): i for i, f in enumerate(track.frames)}
+    filled = flags & (lik == GAP_FILLED_LIKELIHOOD)  # gap-filled points carry a made-up likelihood
     rows = []
     for k, name in enumerate(KEYPOINTS):
-        col = lik[:, k]
+        col = np.where(filled[:, k], np.nan, lik[:, k])
         mean = f"{np.nanmean(col):.3f}" if np.isfinite(col).any() else "n/a"
         flagged = 100.0 * flags[:, k].mean() if n_frames else 0.0
         missing = 100.0 * np.isnan(xy[:, k]).any(axis=1).mean() if n_frames else 0.0
-        rows.append(f"<tr><td>{escape(name)}</td><td>{mean}</td><td>{flagged:.1f}</td><td>{missing:.1f}</td></tr>")
+        pct_filled = 100.0 * filled[:, k].mean() if n_frames else 0.0
+        rows.append(
+            f"<tr><td>{escape(name)}</td><td>{mean}</td><td>{flagged:.1f}</td><td>{missing:.1f}</td><td>{pct_filled:.1f}</td></tr>"
+        )
     cards = []
     for f in frames_to_check(track, flags, QUALITY_FRAMES):
         i = row_of[f]
-        img = _bgr(video.frame(i))
-        _draw_pose(img, xy[i], flags[i])
-        height = max(1, round(img.shape[0] * THUMBNAIL_WIDTH / img.shape[1]))
-        thumb = cv2.resize(img, (THUMBNAIL_WIDTH, height), interpolation=cv2.INTER_AREA)
+        try:
+            img = _bgr(video.frame(i))
+        except Exception:  # noqa: BLE001  (unreadable frame: no thumbnail)
+            continue
+        thumb = _thumbnail(img, xy[i], flags[i])
         ok, buf = cv2.imencode(".jpg", thumb, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if not ok:
             continue
@@ -143,6 +202,23 @@ def write_quality_report(video: VideoSource, track: PoseTrack, flags: np.ndarray
         )
     body = "\n".join(cards) if cards else "<p>No frames need checking.</p>"
     table_rows = "\n".join(rows)
+    if filters is None:
+        filter_text = "not recorded"
+    else:
+        cutoff = "off" if filters.likelihood_cutoff is None else f"{filters.likelihood_cutoff:g} ({filters.cutoff_action})"
+        speed = "off" if filters.max_speed is None else f"{filters.max_speed:g} px/frame"
+        gap = "off" if filters.max_speed is None or filters.max_gap <= 0 else f"{filters.max_gap} frames"
+        filter_text = f"likelihood cut-off: {cutoff}; speed limit: {speed}; gap fill: {gap}"
+    legend = f"""<h2>Legend</h2>
+<ul>
+<li>Filled dot: the point was kept.</li>
+<li>Ring: the point is flagged.</li>
+<li>No dot: the point is missing (removed by a filter, or not visible).</li>
+</ul>
+<p><b>Flagged</b>: a filter rejected the point (likelihood below the cut-off, a jump faster than the speed limit) or filled it by interpolation.
+<b>Missing</b>: the point has no position. <b>% filled</b>: points filled by gap fill; their likelihood ({GAP_FILLED_LIKELIHOOD:g}) is not real, so they are left out of the mean likelihood.</p>
+<p>Filter settings used: {escape(filter_text)}.</p>
+<p>Frame numbers start at 0.</p>"""
     html = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{escape(title)}</title>
 <style>body{{font-family:sans-serif;margin:2em}}td,th{{padding:2px 10px;text-align:right}}
@@ -151,9 +227,10 @@ td:first-child,th:first-child{{text-align:left}}figure{{display:inline-block;mar
 <h1>{escape(title)}</h1>
 <p>Video: {escape(str(video.path))} ({video.width}x{video.height}, {video.n_frames} frames, {video.fps:g} fps)</p>
 <h2>Keypoints</h2>
-<table><tr><th>Keypoint</th><th>Mean likelihood</th><th>% flagged</th><th>% missing</th></tr>
+<table><tr><th>Keypoint</th><th>Mean likelihood</th><th>% flagged</th><th>% missing</th><th>% filled</th></tr>
 {table_rows}
 </table>
+{legend}
 <h2>Frames to check (up to {QUALITY_FRAMES})</h2>
 {body}
 </body></html>
