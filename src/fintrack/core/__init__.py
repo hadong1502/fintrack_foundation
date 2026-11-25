@@ -36,7 +36,13 @@ from fintrack.core.models import (
 from fintrack.core.predictor import Predictor
 from fintrack.core.project import PROJECT_FILE, PROJECT_SCHEMA_VERSION, Project, VideoEntry
 from fintrack.core.recipe import AdjustmentRecipe, apply_recipe, compute_background, crop_offset
-from fintrack.core.tailchain import tail_chain_search
+from fintrack.core.tailchain import (
+    MIN_RADIUS_CELLS,
+    SEGMENT_PER_HEAD,
+    TAIL1_RADIUS_FACTOR,
+    global_decode,
+    tail_chain_search,
+)
 from fintrack.core.types import (
     CancelToken,
     ModelInfo,
@@ -67,7 +73,8 @@ __all__ = [
     "default_library_path", "ModelLibrary", "MODEL_MANIFEST", "MODEL_FORMAT_VERSION", "BASE_MODEL_NAME",
     "write_model_package", "read_model_info", "DeviceInfo", "select_device", "Predictor",
     # tail-chain search, filters
-    "tail_chain_search", "FilterSettings", "FilterResult", "apply_filters",
+    "tail_chain_search", "global_decode", "SEGMENT_PER_HEAD", "TAIL1_RADIUS_FACTOR", "MIN_RADIUS_CELLS",
+    "FilterSettings", "FilterResult", "apply_filters",
     # demo run, auto-adjust, auto-select
     "DEMO_WINDOW", "demo_run", "auto_adjust", "auto_select",
     # jobs, annotation run
