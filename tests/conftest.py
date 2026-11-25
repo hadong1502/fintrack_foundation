@@ -59,3 +59,14 @@ def _no_blocking_close_dialog(monkeypatch):
     except Exception:  # noqa: BLE001  (core-only environments without Qt)
         return
     monkeypatch.setattr(MainWindow, "_ask_close", lambda self, message: True)
+
+
+@pytest.fixture(autouse=True)
+def _no_blocking_discard_dialog(monkeypatch):
+    """LabelingWindow asks before closing over unsaved edits it could not write; a modal box would hang a headless
+    test, so the default answer here is Yes. Tests of the question itself set `window.confirm_discard`."""
+    try:
+        from fintrack.ui.labeling_window import LabelingWindow
+    except Exception:  # noqa: BLE001  (core-only environments without Qt)
+        return
+    monkeypatch.setattr(LabelingWindow, "_ask_discard", lambda self, reason: True)

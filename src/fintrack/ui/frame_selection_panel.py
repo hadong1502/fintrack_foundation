@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,7 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fintrack.core import Predictor, VideoError, auto_select
+from fintrack.core import ModelInfo, Predictor, VideoError, auto_select
+from fintrack.ui.labeling_window import LabelingWindow
 
 DEFAULT_FRAMES_PER_VIDEO = 20
 _FRAME_ROLE = Qt.ItemDataRole.UserRole
@@ -24,8 +27,18 @@ _FRAME_ROLE = Qt.ItemDataRole.UserRole
 class FrameSelectionPanel(QWidget):
     """Edits `Project.frame_selection` of the current video; marks (manual/auto) are stored in the project."""
 
-    def __init__(self, workspace, library=None, device=None, parent=None):
+    def __init__(
+        self,
+        workspace,
+        library=None,
+        device=None,
+        parent=None,
+        *,
+        predictor_factory: Callable[[ModelInfo, str | None], Predictor] = Predictor,
+    ):
         super().__init__(parent)
+        self.predictor_factory = predictor_factory
+        self.labeling_window = None
         self.workspace = workspace
         self.library = library
         self.device = device
@@ -39,6 +52,7 @@ class FrameSelectionPanel(QWidget):
         self.list = QListWidget(self)
         self.list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.remove_button = QPushButton("Remove selected", self)
+        self.label_button = QPushButton("Label frames", self)
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
 
@@ -51,11 +65,13 @@ class FrameSelectionPanel(QWidget):
         layout.addLayout(row)
         layout.addWidget(self.list)
         layout.addWidget(self.remove_button)
+        layout.addWidget(self.label_button)
         layout.addWidget(self.status_label)
 
         self.add_button.clicked.connect(self.add_current_frame)
         self.auto_button.clicked.connect(self.run_auto_select)
         self.remove_button.clicked.connect(self.remove_selected)
+        self.label_button.clicked.connect(self.open_labeling)
         workspace.sourceChanged.connect(self.refresh)
         self.refresh()
 
@@ -74,6 +90,11 @@ class FrameSelectionPanel(QWidget):
         enabled = video_id is not None
         for w in (self.add_button, self.auto_button, self.auto_box, self.remove_button):
             w.setEnabled(enabled)
+        self.label_button.setEnabled(bool(self._label_items()))
+
+    def _label_items(self) -> list[tuple[str, int]]:
+        project = self.workspace.project
+        return [(v.video_id, f) for v in project.videos() for f in sorted(project.frame_selection(v.video_id))]
 
     def add_current_frame(self) -> None:
         video_id = self._video_id()
@@ -93,7 +114,64 @@ class FrameSelectionPanel(QWidget):
         project.set_frame_selection(video_id, [f for f in project.frame_selection(video_id) if f not in drop])
         self.refresh()
 
+    def open_labeling(self) -> None:
+        """Opens the labeling window over every selected frame. Saves nothing itself. An open window is closed first
+        (which saves its edits) and replaced; if it refuses to close (save failed, user said No) it is raised instead."""
+        window = self.labeling_window
+        if window is not None and window.isVisible() and not window.close():
+            window.raise_()
+            window.activateWindow()
+            return
+        items, skipped = self._openable_items()
+        if not items:
+            self.status_label.setText("; ".join(skipped) or "No frames selected to label.")
+            return
+        predictor, message = None, None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.status_label.setText("Loading model...")
+            QApplication.processEvents()
+            try:
+                predictor = self._predictor()
+                if predictor is None:
+                    message = "no model in the library"
+            except Exception as exc:  # noqa: BLE001 - the window still opens, without pre-fill
+                message = str(exc) or type(exc).__name__
+            try:
+                # top-level on purpose (no Qt parent): the window must outlive a rebuilt panel and is closed by release()
+                self.labeling_window = LabelingWindow(
+                    self.workspace.project, items, predictor, model_message=message
+                )
+            except Exception as exc:  # noqa: BLE001 - never let an exception escape the click
+                skipped.append(f"Could not open the labeling window: {exc}")
+                self.status_label.setText("; ".join(skipped))
+                return
+            self.status_label.setText("; ".join(skipped))
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.labeling_window.show()
+
+    def _openable_items(self) -> tuple[list[tuple[str, int]], list[str]]:
+        """The (video, frame) items whose video opens, and a 'Skipped <video>: <reason>' line for each that does not."""
+        project = self.workspace.project
+        items, skipped, bad = [], [], set()
+        for video, frame in self._label_items():
+            if video in bad:
+                continue
+            if not any(v == video for v, _ in items):
+                try:
+                    project.open_video(video).close()
+                except Exception as exc:  # noqa: BLE001 - missing file, unreadable video ...
+                    bad.add(video)
+                    skipped.append(f"Skipped {video}: {exc}")
+                    continue
+            items.append((video, frame))
+        return items, skipped
+
     def release(self) -> None:
+        window = self.labeling_window
+        if window is not None and window.isVisible():
+            window.close()  # saves its edits; if that fails and the user says No it stays open on its own
         self._predictors.clear()
 
     def _predictor(self) -> Predictor | None:
@@ -106,7 +184,7 @@ class FrameSelectionPanel(QWidget):
         device = None if self.device is None else self.device.device
         key = (info.name, device)
         if key not in self._predictors:
-            self._predictors[key] = Predictor(info, device)
+            self._predictors[key] = self.predictor_factory(info, device)
         return self._predictors[key]
 
     def run_auto_select(self) -> None:

@@ -300,13 +300,56 @@ class Project:
         self._data["annotation_settings"] = settings.to_dict()
         self._changed()
 
+    def _labels_dir(self, video_id: str) -> Path:
+        return self.folder / "labels" / video_id
+
     def labels(self, video_id: str) -> dict[int, Pose]:
-        """frame -> label."""
-        raise NotImplementedError("implemented by ticket #10")
+        """frame -> label; {} when nothing is saved."""
+        from fintrack.core.labels import COLLECTED_DATA, frame_from_image_name, read_collected_data
+
+        self._raw(video_id)
+        file = self._labels_dir(video_id) / f"{COLLECTED_DATA}.h5"
+        if not file.is_file():
+            return {}
+        return {frame_from_image_name(name): pose for name, pose in read_collected_data(file).items()}
 
     def save_labels(self, video_id: str, labels: Mapping[int, Pose]) -> None:
-        """Writes CollectedData and the adjusted PNGs."""
-        raise NotImplementedError("implemented by ticket #10")
+        """Replaces the video's label set: an adjusted full-frame PNG per labeled frame (current recipe), then CollectedData."""
+        import shutil
+        from dataclasses import replace
+
+        import cv2
+
+        from fintrack.core.labels import COLLECTED_DATA, image_name, write_collected_data
+        from fintrack.core.recipe import apply_recipe
+
+        self._raw(video_id)
+        folder = self._labels_dir(video_id)
+        if not labels:
+            shutil.rmtree(folder, ignore_errors=True)
+            return
+        frames = sorted(int(f) for f in labels)
+        folder.mkdir(parents=True, exist_ok=True)
+        poses = {image_name(f): labels[f] for f in frames}
+        recipe = replace(self.recipe(video_id), crop=None)  # full frame: labels are in original pixels
+        background = self.background(video_id) if recipe.motion_view else None
+        with self.open_video(video_id) as video:
+            for f in frames:
+                image = apply_recipe(video.frame(f), recipe, background)
+                ok, buf = cv2.imencode(".png", image)  # imencode + tofile: cv2.imwrite fails on non-ASCII paths
+                if not ok:
+                    raise OSError(f"Cannot encode label image for frame {f}")
+                buf.tofile(str(self.label_image_path(video_id, f)))
+        write_collected_data(folder / f"{COLLECTED_DATA}.h5", poses)
+        for png in folder.glob("img*.png"):
+            if png.name not in poses:
+                png.unlink()
+
+    def label_image_path(self, video_id: str, frame: int) -> Path:
+        """<project>/labels/<video_id>/img000123.png (the file need not exist)."""
+        from fintrack.core.labels import image_name
+
+        return self._labels_dir(video_id) / image_name(frame)
 
     def review_decisions(self) -> dict[tuple[str, int], str]:
         """(video_id, frame) -> "approved" | "relabel" | "rejected"."""

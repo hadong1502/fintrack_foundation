@@ -39,7 +39,17 @@ from fintrack.core.filters import (
 from fintrack.core.finetune import FineTuneResult, FineTuneSettings, fine_tune
 from fintrack.core.jobs import JobRunner, JobStatus
 from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, SKELETON, TAIL_KEYPOINTS
-from fintrack.core.labels import check_labels, read_collected_data, write_collected_data
+from fintrack.core.labels import (
+    COLLECTED_DATA,
+    TAIL_LENGTH_RANGE,
+    TAIL_SPACING_RANGE,
+    check_labels,
+    eye_sides_swapped,
+    frame_from_image_name,
+    image_name,
+    read_collected_data,
+    write_collected_data,
+)
 from fintrack.core.models import (
     BASE_MODEL_NAME,
     MODEL_FORMAT_VERSION,
@@ -84,7 +94,8 @@ __all__ = [
     # project
     "VideoEntry", "Project", "PROJECT_FILE",
     # labels and QC
-    "read_collected_data", "write_collected_data", "check_labels",
+    "read_collected_data", "write_collected_data", "check_labels", "COLLECTED_DATA", "TAIL_LENGTH_RANGE",
+    "TAIL_SPACING_RANGE", "eye_sides_swapped", "image_name", "frame_from_image_name",
     # model library, device, predictor
     "default_library_path", "ModelLibrary", "MODEL_MANIFEST", "MODEL_FORMAT_VERSION", "BASE_MODEL_NAME",
     "write_model_package", "read_model_info", "DeviceInfo", "select_device", "Predictor", "batch_size_for",
