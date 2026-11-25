@@ -16,9 +16,11 @@ class VideoWorkspace(QWidget):
 
     sourceChanged = Signal()  # after a video selection has been handled and `current_source()` is up to date
 
-    def __init__(self, project: Project, parent=None, *, library=None, device=None, demo: bool = False):
+    def __init__(self, project: Project, parent=None, *, library=None, device=None, demo: bool = False,
+                 selection: bool = False):
         super().__init__(parent)
         self.project = project
+        self.selection_panel = None  # a FrameSelectionPanel when selection=True (ticket #9)
         self.demo_panel = None  # a DemoPanel when demo=True and a library is given (ticket #6)
         self._source: VideoSource | None = None
         self.videos = VideoListWidget(project, self)
@@ -33,6 +35,12 @@ class VideoWorkspace(QWidget):
             self.demo_panel = DemoPanel(self, library, device)
             self.sourceChanged.connect(self.demo_panel.clear)
             self.side_panel.addWidget(self.demo_panel)
+
+        if selection:
+            from fintrack.ui.frame_selection_panel import FrameSelectionPanel
+
+            self.selection_panel = FrameSelectionPanel(self, library, device)
+            self.side_panel.addWidget(self.selection_panel)
 
         layout = QHBoxLayout(self)
         layout.addLayout(self.side_panel)
@@ -119,6 +127,8 @@ class VideoWorkspace(QWidget):
         """Clear the player, close the open source and drop the demo panel's predictors (idempotent)."""
         if self.demo_panel is not None:
             self.demo_panel.release()
+        if self.selection_panel is not None:
+            self.selection_panel.release()
         self.player.set_video(None)
         self._close_source()
 
