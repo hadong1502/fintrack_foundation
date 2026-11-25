@@ -33,14 +33,28 @@ class MainWindow(QMainWindow):
         self.project = project
         self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
         self.tabs = QTabWidget(self)
+        self.annotate_workspace: QWidget | None = None
+        self.finetune_workspace: QWidget | None = None
         for title in TAB_TITLES:
-            self.tabs.addTab(_placeholder(title), title)
+            self.tabs.addTab(self._tab_content(title), title)
         self.setCentralWidget(self.tabs)
         self.resize(1200, 800)
 
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         _open_windows[id(self)] = self
         self.destroyed.connect(partial(_forget_window, id(self)))
+
+    def _tab_content(self, title: str) -> QWidget:
+        if self.project is not None and title in ("Annotate", "Fine-tune"):
+            from fintrack.ui.workspace import VideoWorkspace
+
+            workspace = VideoWorkspace(self.project)
+            if title == "Annotate":
+                self.annotate_workspace = workspace
+            else:
+                self.finetune_workspace = workspace
+            return workspace
+        return _placeholder(title)
 
 
 def _forget_window(key: int, *_signal_args) -> None:

@@ -1,15 +1,61 @@
-"""Video workspace (stub: implemented by ticket #3 task 4)."""
+"""Video workspace: the video list, the player and a side panel for later tickets (ticket #3)."""
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from fintrack.core import Project, VideoSource
+from fintrack.core import Project, VideoError, VideoSource
+from fintrack.ui.player import PlayerWidget
+from fintrack.ui.video_list import VideoListWidget
 
 
 class VideoWorkspace(QWidget):
+    """Owns the open `VideoSource` of the selected video and feeds it to the player."""
+
     def __init__(self, project: Project, parent=None):
-        raise NotImplementedError
+        super().__init__(parent)
+        self.project = project
+        self._source: VideoSource | None = None
+        self.videos = VideoListWidget(project, self)
+        self.player = PlayerWidget(self)
+        self.side_panel = QVBoxLayout()
+        self.side_panel.addWidget(self.videos)
+
+        layout = QHBoxLayout(self)
+        layout.addLayout(self.side_panel)
+        layout.addWidget(self.player, 1)
+
+        self.videos.currentVideoChanged.connect(self._on_video_selected)
+        self._on_video_selected(self.videos.current_id())
 
     def current_source(self) -> VideoSource | None:
-        raise NotImplementedError
+        return self._source
+
+    def _close_source(self) -> None:
+        source, self._source = self._source, None
+        if source is not None:
+            source.close()
+
+    def _on_video_selected(self, video_id: str | None) -> None:
+        self.player.set_video(None)
+        self._close_source()
+        if video_id is None:
+            return
+        source = None
+        try:
+            source = self.project.open_video(video_id)
+            self.player.set_video(source)
+        except VideoError as exc:
+            if source is not None:
+                source.close()
+            self.player.set_video(None)
+            self.player.view.show_message(str(exc))
+            self.videos.warning_label.setText(str(exc))
+            self.videos.warning_label.setVisible(True)
+            return
+        self._source = source
+
+    def closeEvent(self, event) -> None:
+        self.player.set_video(None)
+        self._close_source()
+        super().closeEvent(event)
