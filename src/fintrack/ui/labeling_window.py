@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -73,6 +73,9 @@ class LabelingWindow(QWidget):
         self._sources: dict[str, object] = {}
         self._recipes: dict[str, object] = {}
         self._shown = False
+        self._backgrounds: dict[str, np.ndarray] = {}
+        self._save_error: str | None = None
+        self.confirm_discard: Callable[[str], bool] = self._ask_discard
 
         self.view = LabelView()
         self.keypoint_list = QListWidget()
@@ -148,12 +151,18 @@ class LabelingWindow(QWidget):
         video, frame = self.items[self.index]
         if video not in self._sources:
             self._sources[video] = self.project.open_video(video)
-        raw = self._sources[video].frame(frame)
+        source = self._sources[video]
+        self.view.original_size = (int(source.width), int(source.height))
+        raw = source.frame(frame)
         if self.showing_original:
             self.view.set_frame(raw)
         else:
             recipe = self._recipe(video)
-            background = self.project.background(video) if recipe.motion_view else None
+            background = None
+            if recipe.motion_view:
+                if video not in self._backgrounds:
+                    self._backgrounds[video] = self.project.background(video)
+                background = self._backgrounds[video]
             self.view.set_frame(apply_recipe(raw, recipe, background))
 
     def _refresh(self) -> None:
@@ -177,13 +186,16 @@ class LabelingWindow(QWidget):
         text = f"{video} frame {frame} ({self.index + 1}/{len(self.items)})"
         if self.model_message:
             text += f"\nNo model prediction: {self.model_message}"
+        if self._save_error:
+            text += f"\n{self._save_error}"
         self.status_label.setText(text)
 
     # -- navigation ------------------------------------------------------------------------------------------
     def go_to(self, index: int) -> None:
         index = max(0, min(len(self.items) - 1, int(index)))
+        self._save_error = None
         if self._shown and self.items[index][0] != self.items[self.index][0]:
-            self._save_video(self.items[self.index][0])
+            self._save_video(self.items[self.index][0])  # on failure: message in the status line, navigation goes on
         self.index = index
         self._shown = True
         work = self._current()
@@ -278,31 +290,45 @@ class LabelingWindow(QWidget):
         event.accept()
 
     # -- saving ----------------------------------------------------------------------------------------------
-    def _save_video(self, video: str) -> None:
+    def _save_video(self, video: str) -> bool:
+        """Writes the video's edited frames, merged with its saved labels. False (edits kept) when writing fails."""
         edited = {
             self.items[i][1]: Pose(xy=w.xy.copy())
             for i, w in self._work.items()
             if w.edited and self.items[i][0] == video
         }
         if not edited:
-            return  # never save an unedited video: an empty label set would delete its folder
+            return True  # never save an unedited video: an empty label set would delete its folder
         merged = dict(self._saved_labels(video))
         merged.update(edited)
-        self.project.save_labels(video, merged)
+        try:
+            self.project.save_labels(video, merged)
+        except Exception as exc:  # noqa: BLE001 - shown in the status line; edits stay in memory for the next save
+            self._save_error = f"Could not save labels: {exc}"
+            return False
         self._saved[video] = merged
         for i, w in self._work.items():
             if self.items[i][0] == video:
                 w.edited = False
+        return True
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        """Saves every edited video; False when any save failed (message in status_label, edits kept)."""
+        self._save_error = None
+        ok = True
         for video in dict.fromkeys(v for v, _ in self.items):
-            self._save_video(video)
+            ok = self._save_video(video) and ok
+        self._refresh()
+        return ok
+
+    def _ask_discard(self, reason: str) -> bool:
+        box = QMessageBox(QMessageBox.Question, "Close without saving?", f"{reason}\n\nClose without saving?",
+                          QMessageBox.Yes | QMessageBox.No, self)
+        box.setDefaultButton(QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
 
     def closeEvent(self, event) -> None:
-        try:
-            self.save()
-        except Exception as exc:  # noqa: BLE001 - keep the window open so the labels are not lost
-            QMessageBox.critical(self, "Could not save labels", str(exc))
+        if not self.save() and not self.confirm_discard(self._save_error or "Could not save labels."):
             event.ignore()
             return
         for source in self._sources.values():

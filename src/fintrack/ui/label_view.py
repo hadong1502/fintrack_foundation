@@ -33,6 +33,7 @@ class LabelView(FrameView):
         self._selected: str | None = None
         self._points: dict[str, QPointF] = {}  # visible keypoint -> scene position
         self._items: list[QGraphicsItem] = []
+        self.original_size: tuple[int, int] | None = None  # (w, h) of the original frame; drags clamp to it
         self._grabbed: str | None = None
         self._pan_last: QPoint | None = None
 
@@ -82,6 +83,15 @@ class LabelView(FrameView):
         scene = self.mapToScene(view_pos)
         return scene.x() - 0.5 + self._origin[0], scene.y() - 0.5 + self._origin[1]
 
+    def _clamp(self, x: float, y: float) -> tuple[float, float]:
+        """Clamp original-pixel coords to the original frame (pixel-centre coords: [0, w-1] x [0, h-1])."""
+        if self.original_size is not None:
+            w, h = self.original_size
+        else:
+            pm = self.frame_item.pixmap()
+            w, h = pm.width() + self._origin[0], pm.height() + self._origin[1]
+        return min(max(x, 0.0), w - 1.0), min(max(y, 0.0), h - 1.0)
+
     def _point_at(self, view_pos: QPoint) -> str | None:
         best, best_d = None, HIT_RADIUS
         for name, pos in self._points.items():
@@ -111,7 +121,7 @@ class LabelView(FrameView):
             if name is not None:
                 self._grabbed = name
                 self.pointSelected.emit(name)
-            elif self._selected is not None:
+            elif self._selected is not None and self.frame_item.boundingRect().contains(self.mapToScene(pos)):
                 x, y = self.to_original(pos)
                 self.pointPlaced.emit(self._selected, x, y)
             event.accept()
@@ -125,7 +135,7 @@ class LabelView(FrameView):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position().toPoint()
         if self._grabbed is not None:
-            x, y = self.to_original(pos)
+            x, y = self._clamp(*self.to_original(pos))
             self.pointMoved.emit(self._grabbed, x, y)
             event.accept()
         elif self._pan_last is not None:
