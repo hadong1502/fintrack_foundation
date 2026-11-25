@@ -96,3 +96,31 @@ def test_cancel_when_idle_is_noop():
     runner = JobRunner()
     runner.cancel()
     assert runner.status is JobStatus.IDLE
+
+
+def test_loss_messages_are_never_dropped():
+    runner = JobRunner()
+    runner.submit("burst", job_helpers.loss_burst, 100, 0.001)
+    assert runner.wait(TIMEOUT) is JobStatus.DONE
+    losses = [p.loss for p in runner.progress_log if p.loss is not None]
+    assert (len(losses), runner.progress.message) == (100, "it 99")
+
+
+def test_held_message_is_flushed_after_silence_before_job_ends():
+    runner = JobRunner()
+    runner.submit("quiet", job_helpers.one_then_silence, 3.0)
+    try:
+        assert _poll(lambda: any(p.message == "held" for p in runner.progress_log), timeout=2.5)
+        assert runner.status is JobStatus.RUNNING
+    finally:
+        runner.wait(TIMEOUT)
+
+
+def test_progress_log_is_reset_on_submit_and_in_order():
+    runner = JobRunner()
+    runner.submit("count", job_helpers.slow_count, 3, 0.15)
+    assert runner.wait(TIMEOUT) is JobStatus.DONE
+    first = [p.message for p in runner.progress_log]
+    runner.submit("add", job_helpers.add, 1, 1)
+    assert (first, runner.progress_log) == (["step 1", "step 2", "step 3"], [])
+    runner.wait(TIMEOUT)

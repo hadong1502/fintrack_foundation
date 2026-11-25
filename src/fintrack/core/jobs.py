@@ -18,6 +18,7 @@ from fintrack.core.errors import JobBusyError
 from fintrack.core.types import CancelToken, Progress
 
 _PROGRESS_INTERVAL = 0.1  # seconds between progress messages
+_IDLE_FLUSH = 0.5  # a held message goes out after this many seconds without a newer one
 _WATCHDOG_POLL = 1.0  # child: seconds between parent-alive checks
 _WATCHDOG_GRACE = 10.0  # child: seconds between asking to cancel and exiting when the parent died
 _EXIT_GRACE = 30.0  # parent: seconds a finished job's process gets to exit (CUDA teardown can be slow)
@@ -51,26 +52,51 @@ class _EventCancelToken(CancelToken):
 
 
 class _ProgressReporter:
-    """Child-side progress callback: at most one message per interval; the last one is always sent."""
+    """Child-side progress callback.
+
+    Messages with a loss are always sent. Others are sent at most once per interval; the newest one is held and
+    goes out before the next sent message, before the outcome (flush), or after _IDLE_FLUSH seconds of silence.
+    """
 
     def __init__(self, q) -> None:
         self._q = q
+        self._lock = threading.Lock()
         self._last_sent = float("-inf")
         self._pending: Progress | None = None
+        self._pending_since = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
     def __call__(self, progress: Progress) -> None:
         now = time.monotonic()
-        if now - self._last_sent >= _PROGRESS_INTERVAL:
-            self._last_sent = now
-            self._pending = None
-            self._q.put(("progress", progress))
-        else:
+        with self._lock:
+            if progress.loss is not None or now - self._last_sent >= _PROGRESS_INTERVAL:
+                self._send_pending()
+                self._last_sent = now
+                self._q.put(("progress", progress))
+                return
             self._pending = progress
+            self._pending_since = now
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._watch, daemon=True)
+                self._thread.start()
 
-    def flush(self) -> None:
+    def _send_pending(self) -> None:  # call with the lock held
         if self._pending is not None:
             self._q.put(("progress", self._pending))
             self._pending = None
+
+    def _watch(self) -> None:
+        while not self._stop.wait(_PROGRESS_INTERVAL):
+            with self._lock:
+                if self._pending is not None and time.monotonic() - self._pending_since >= _IDLE_FLUSH:
+                    self._send_pending()
+                    self._last_sent = time.monotonic()
+
+    def flush(self) -> None:
+        self._stop.set()
+        with self._lock:
+            self._send_pending()
 
 
 def _send_outcome(q, kind: str, payload: Any) -> None:
@@ -123,6 +149,7 @@ class JobRunner:
         self._ctx = multiprocessing.get_context("spawn")
         self._status = JobStatus.IDLE
         self._progress: Progress | None = None
+        self._progress_log: list[Progress] = []
         self._name: str | None = None
         self._value: Any = None
         self._error: BaseException | None = None
@@ -137,6 +164,7 @@ class JobRunner:
         self._reap(block=True)
         self._name = name
         self._progress = None
+        self._progress_log = []
         self._value = None
         self._error = None
         self._queue = self._ctx.Queue()
@@ -172,6 +200,7 @@ class JobRunner:
                 break
             if msg[0] == "progress":
                 self._progress = msg[1]
+                self._progress_log.append(msg[1])
             else:
                 _, kind, blob = msg
                 try:
@@ -234,6 +263,12 @@ class JobRunner:
     def progress(self) -> Progress | None:
         self._poll()
         return self._progress
+
+    @property
+    def progress_log(self) -> list[Progress]:
+        """Every progress message received for the current job, in order; reset on submit."""
+        self._poll()
+        return self._progress_log
 
     @property
     def name(self) -> str | None:

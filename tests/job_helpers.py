@@ -154,3 +154,37 @@ def fake_annotate_slow_second(progress, cancel, videos, model, output_dir, setti
         results.append(VideoResult(Path(path), True, (out,)))
         progress(Progress((i + 1) / n, f"Video {i + 1}/{n} {Path(path).name}: done"))
     return results
+
+
+def loss_burst(progress, cancel, n, gap):
+    """Send `n` progress messages that each carry a loss, `gap` seconds apart."""
+    for i in range(n):
+        progress(Progress((i + 1) / n, f"it {i}", loss=1.0 / (i + 1)))
+        time.sleep(gap)
+    return n
+
+
+def one_then_silence(progress, cancel, silence):
+    """One non-loss message sent right after another (so it is throttled), then `silence` seconds of nothing."""
+    progress(Progress(0.1, "first"))
+    progress(Progress(0.2, "held"))
+    time.sleep(silence)
+    return "done"
+
+
+def record_args(progress, cancel, videos, model, output_dir, settings, device=None, *, out_path):
+    """Stand-in job that writes what it was given to `out_path` (JSON) and returns an empty result list."""
+    import json
+
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "videos": [[str(p), r.to_dict()] for p, r in videos],
+                "model": model.name,
+                "output_dir": output_dir,
+                "settings": settings.to_dict(),
+                "device": device,
+            },
+            f,
+        )
+    return []
