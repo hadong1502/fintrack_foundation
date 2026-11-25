@@ -28,6 +28,7 @@ from fintrack.core import (
     apply_recipe,
     crop_offset,
     eye_sides_swapped,
+    tail_chain_search,
 )
 from fintrack.ui.label_view import LabelView
 
@@ -62,7 +63,7 @@ class LabelingWindow(QWidget):
         self.setWindowTitle("Label frames")
         self.project = project
         self.items = [(str(v), int(f)) for v, f in items]
-        self.predictor = predictor  # Task 3 pre-fills from it
+        self.predictor = predictor  # pre-fills frames lazily; None: frames start empty
         self.tail_chain = tail_chain
         self.model_message = model_message
         self.index = 0
@@ -123,9 +124,37 @@ class LabelingWindow(QWidget):
             if saved is not None:
                 work = _Work(xy=saved.xy.copy(), hidden={n for n, v in zip(KEYPOINTS, saved.visible) if not v})
             else:
-                work = _Work(xy=Pose.empty().xy.copy())
+                work = _Work(xy=self._predicted_xy(video, frame))
             self._work[self.index] = work
         return work
+
+    def _predicted_xy(self, video: str, frame: int) -> np.ndarray:
+        """The model's pose for the adjusted frame in original pixels; all-NaN (and a message) when it cannot run."""
+        empty = Pose.empty().xy.copy()
+        if self.predictor is None:
+            return empty
+        try:
+            source = self._source(video)
+            recipe = self._recipe(video)
+            background = None
+            if recipe.motion_view:
+                if video not in self._backgrounds:
+                    self._backgrounds[video] = self.project.background(video)
+                background = self._backgrounds[video]
+            adjusted = apply_recipe(source.frame(frame), recipe, background)
+            (prediction,) = self.predictor.predict(
+                [adjusted], return_scoremaps=self.tail_chain, offset=crop_offset(recipe)
+            )
+            pose = tail_chain_search(prediction.scoremaps) if self.tail_chain else prediction.pose
+            return np.array(pose.xy, float)
+        except Exception as exc:  # noqa: BLE001 - any model problem leaves the frame empty, with a message
+            self.model_message = str(exc) or type(exc).__name__
+            return empty
+
+    def _source(self, video: str):
+        if video not in self._sources:
+            self._sources[video] = self.project.open_video(video)
+        return self._sources[video]
 
     def _saved_labels(self, video: str) -> dict[int, Pose]:
         if video not in self._saved:
@@ -149,9 +178,7 @@ class LabelingWindow(QWidget):
     # -- display ---------------------------------------------------------------------------------------------
     def _refresh_frame(self) -> None:
         video, frame = self.items[self.index]
-        if video not in self._sources:
-            self._sources[video] = self.project.open_video(video)
-        source = self._sources[video]
+        source = self._source(video)
         self.view.original_size = (int(source.width), int(source.height))
         raw = source.frame(frame)
         if self.showing_original:
@@ -253,6 +280,12 @@ class LabelingWindow(QWidget):
         work.edited = True
         self._refresh()
 
+    def accept_frame(self) -> None:
+        """Marks the shown frame labeled as it is (pre-filled points included); nothing to accept on an empty frame."""
+        work = self._current()
+        if np.isfinite(work.xy).any():
+            work.edited = True
+
     def toggle_original(self) -> None:
         self.showing_original = not self.showing_original
         self._refresh_frame()
@@ -274,6 +307,8 @@ class LabelingWindow(QWidget):
             self._step_keypoint(1)
         elif key in (Qt.Key_Up, Qt.Key_Backtab) or key == Qt.Key_Tab:
             self._step_keypoint(-1)
+        elif key in (Qt.Key_Return, Qt.Key_Enter):
+            self.accept_frame()
         elif key == Qt.Key_X:
             self.mark_not_visible()
         elif key == Qt.Key_T:

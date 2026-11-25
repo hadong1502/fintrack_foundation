@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from fintrack.core import ModelInfo, Predictor, VideoError, auto_select
+from fintrack.ui.labeling_window import LabelingWindow
 
 DEFAULT_FRAMES_PER_VIDEO = 20
 _FRAME_ROLE = Qt.ItemDataRole.UserRole
@@ -70,6 +71,7 @@ class FrameSelectionPanel(QWidget):
         self.add_button.clicked.connect(self.add_current_frame)
         self.auto_button.clicked.connect(self.run_auto_select)
         self.remove_button.clicked.connect(self.remove_selected)
+        self.label_button.clicked.connect(self.open_labeling)
         workspace.sourceChanged.connect(self.refresh)
         self.refresh()
 
@@ -88,6 +90,11 @@ class FrameSelectionPanel(QWidget):
         enabled = video_id is not None
         for w in (self.add_button, self.auto_button, self.auto_box, self.remove_button):
             w.setEnabled(enabled)
+        self.label_button.setEnabled(bool(self._label_items()))
+
+    def _label_items(self) -> list[tuple[str, int]]:
+        project = self.workspace.project
+        return [(v.video_id, f) for v in project.videos() for f in sorted(project.frame_selection(v.video_id))]
 
     def add_current_frame(self) -> None:
         video_id = self._video_id()
@@ -108,9 +115,33 @@ class FrameSelectionPanel(QWidget):
         self.refresh()
 
     def open_labeling(self) -> None:
-        raise NotImplementedError
+        """Opens the labeling window over every selected frame. Saves nothing itself. An open window is closed first
+        (which saves its edits) and replaced; if it refuses to close (save failed, user said No) it is raised instead."""
+        window = self.labeling_window
+        if window is not None and window.isVisible() and not window.close():
+            window.raise_()
+            window.activateWindow()
+            return
+        items = self._label_items()
+        if not items:
+            return
+        predictor, message = None, None
+        try:
+            predictor = self._predictor()
+            if predictor is None:
+                message = "no model in the library"
+        except Exception as exc:  # noqa: BLE001 - the window still opens, without pre-fill
+            message = str(exc) or type(exc).__name__
+        # top-level on purpose (no Qt parent): the window must outlive a rebuilt panel and is closed by release()
+        self.labeling_window = LabelingWindow(
+            self.workspace.project, items, predictor, model_message=message
+        )
+        self.labeling_window.show()
 
     def release(self) -> None:
+        window = self.labeling_window
+        if window is not None and window.isVisible():
+            window.close()  # saves its edits; if that fails and the user says No it stays open on its own
         self._predictors.clear()
 
     def _predictor(self) -> Predictor | None:
@@ -123,7 +154,7 @@ class FrameSelectionPanel(QWidget):
         device = None if self.device is None else self.device.device
         key = (info.name, device)
         if key not in self._predictors:
-            self._predictors[key] = Predictor(info, device)
+            self._predictors[key] = self.predictor_factory(info, device)
         return self._predictors[key]
 
     def run_auto_select(self) -> None:

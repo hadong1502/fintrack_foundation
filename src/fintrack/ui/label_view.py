@@ -122,7 +122,7 @@ class LabelView(FrameView):
                 self._grabbed = name
                 self.pointSelected.emit(name)
             elif self._selected is not None and self.frame_item.boundingRect().contains(self.mapToScene(pos)):
-                x, y = self.to_original(pos)
+                x, y = self._clamp(*self.to_original(pos))
                 self.pointPlaced.emit(self._selected, x, y)
             event.accept()
         elif event.button() in (Qt.RightButton, Qt.MiddleButton):
