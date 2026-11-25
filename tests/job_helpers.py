@@ -76,3 +76,31 @@ def heartbeat(progress, cancel, hb_path, pid_path):
         with open(hb_path, "w") as f:
             f.write(str(time.time()))
         time.sleep(0.2)
+
+
+def coop_heartbeat(progress, cancel, hb_path, pid_path):
+    """Like heartbeat, but honours cancel; runs for up to 60 s."""
+    with open(pid_path, "w") as f:
+        f.write(str(os.getpid()))
+    for _ in range(300):
+        if cancel.cancelled:
+            break
+        with open(hb_path, "w") as f:
+            f.write(str(time.time()))
+        time.sleep(0.2)
+    return "stopped"
+
+
+def _fail_on_load():
+    raise ValueError("cannot be rebuilt in the parent")
+
+
+class FailsToUnpickle:
+    """Pickles fine in the job process; unpickling in the parent raises."""
+
+    def __reduce__(self):
+        return (_fail_on_load, ())
+
+
+def return_fails_to_unpickle(progress, cancel):
+    return FailsToUnpickle()

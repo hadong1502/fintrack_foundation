@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import atexit
 import multiprocessing
+import multiprocessing.util  # noqa: F401  (see _shutdown_all: must be imported before our atexit hook)
 import os
 import pickle
 import queue as _queue
 import time
 import threading
 import traceback
-import weakref
 from enum import Enum
 from typing import Any, Callable
 
@@ -22,7 +22,9 @@ _WATCHDOG_POLL = 1.0  # child: seconds between parent-alive checks
 _WATCHDOG_GRACE = 10.0  # child: seconds between asking to cancel and exiting when the parent died
 _EXIT_GRACE = 30.0  # parent: seconds a finished job's process gets to exit (CUDA teardown can be slow)
 
-_RUNNERS: "weakref.WeakSet[JobRunner]" = weakref.WeakSet()
+# Runners with a live job process. Strong references on purpose: a runner dropped by its owner (e.g. a local
+# variable going out of scope at exit) must still be shut down by the atexit hook.
+_ACTIVE: set[JobRunner] = set()
 
 
 class JobStatus(str, Enum):
@@ -127,7 +129,6 @@ class JobRunner:
         self._proc = None
         self._queue = None
         self._cancel_event = None
-        _RUNNERS.add(self)
 
     def submit(self, name: str, fn: Callable[..., Any], *args, **kwargs) -> None:
         """JobBusyError if a job is running."""
@@ -146,6 +147,7 @@ class JobRunner:
         self._status = JobStatus.RUNNING
         try:
             self._proc.start()
+            _ACTIVE.add(self)
         except BaseException:
             self._status = JobStatus.IDLE
             self._reap(block=True)
@@ -206,6 +208,7 @@ class JobRunner:
             q.join_thread()
         self._proc = None
         self._queue = None
+        _ACTIVE.discard(self)
 
     # --- public ----------------------------------------------------------------------------
 
@@ -262,9 +265,15 @@ class JobRunner:
         return self._status
 
 
+# atexit runs hooks last-registered-first. multiprocessing.util registers its own exit hook (which joins
+# non-daemon children) when it is imported, so it is imported above, BEFORE this registration: our hook then
+# runs first and cancels/terminates the job instead of waiting for it to finish.
+# multiprocessing.util.get_logger() also unregisters and re-registers that hook (so that it runs last); calling
+# it here is defensive, so that re-registration cannot land after ours.
+multiprocessing.util.get_logger()
 @atexit.register
 def _shutdown_all() -> None:
-    for runner in list(_RUNNERS):
+    for runner in list(_ACTIVE):
         try:
             runner.shutdown()
         except Exception:  # noqa: BLE001

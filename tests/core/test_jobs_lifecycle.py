@@ -146,3 +146,44 @@ def test_many_short_jobs_in_a_row():
         runner.submit("add", job_helpers.add, i, 1)
         assert runner.wait(TIMEOUT) is JobStatus.DONE
         assert runner.result() == i + 1
+
+
+def test_normal_interpreter_exit_cancels_running_job(tmp_path):
+    hb, pidfile = tmp_path / "hb.txt", tmp_path / "pid.txt"
+    tests_dir = str(Path(__file__).resolve().parents[1])
+    src_dir = str(Path(__file__).resolve().parents[2] / "src")
+    script = tmp_path / "parent_normal.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import os, sys, time
+            sys.path[:0] = [{tests_dir!r}, {src_dir!r}]
+            import job_helpers
+            from fintrack.core.jobs import JobRunner
+
+            def main():
+                runner = JobRunner()
+                runner.submit("hb", job_helpers.coop_heartbeat, {str(hb)!r}, {str(pidfile)!r})
+                deadline = time.time() + 40
+                while not os.path.exists({str(hb)!r}) and time.time() < deadline:
+                    time.sleep(0.1)
+
+            if __name__ == "__main__":
+                main()  # returns normally: interpreter exit must cancel the job, not wait for it
+            """
+        )
+    )
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([tests_dir, src_dir]))
+    start = time.monotonic()
+    subprocess.run([sys.executable, str(script)], env=env, timeout=90, check=True)
+    assert time.monotonic() - start < 20
+    assert not _pid_alive(int(pidfile.read_text()))
+
+
+def test_outcome_that_fails_to_unpickle_in_parent_is_a_failure():
+    runner = JobRunner()
+    runner.submit("x", job_helpers.return_fails_to_unpickle)
+    assert runner.wait(TIMEOUT) is JobStatus.FAILED
+    assert runner.status is JobStatus.FAILED  # polling again does not raise
+    with pytest.raises(RuntimeError, match="unpickled"):
+        runner.result()
