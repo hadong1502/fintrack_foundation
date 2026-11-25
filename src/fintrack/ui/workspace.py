@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from fintrack.core import Project, VideoError, VideoSource
+from fintrack.core import Project, VideoError, VideoSource, apply_recipe
 from fintrack.ui.player import PlayerWidget
+from fintrack.ui.recipe_panel import RecipePanel
 from fintrack.ui.video_list import VideoListWidget
 
 
@@ -20,13 +21,26 @@ class VideoWorkspace(QWidget):
         self.player = PlayerWidget(self)
         self.side_panel = QVBoxLayout()
         self.side_panel.addWidget(self.videos)
+        self.recipe_panel = RecipePanel(project, self)
+        self.side_panel.addWidget(self.recipe_panel)
 
         layout = QHBoxLayout(self)
         layout.addLayout(self.side_panel)
         layout.addWidget(self.player, 1)
 
         self.videos.currentVideoChanged.connect(self._on_video_selected)
+        self.recipe_panel.recipeChanged.connect(self._update_transform)
+        self.recipe_panel.apply_ticked_button.clicked.connect(
+            lambda: self.recipe_panel.apply_to(self.videos.ticked_ids())
+        )
         self._on_video_selected(self.videos.current_id())
+
+    def _known(self, video_id: str) -> bool:
+        try:
+            self.project.video(video_id)
+        except KeyError:
+            return False
+        return True
 
     def current_source(self) -> VideoSource | None:
         return self._source
@@ -36,9 +50,41 @@ class VideoWorkspace(QWidget):
         if source is not None:
             source.close()
 
+    def _update_transform(self, *_args) -> None:
+        """Point the player at the current recipe. The motion-view background is computed here, never inside the
+        frame transform, so a missing video cannot raise out of a Qt slot."""
+        video_id = self.videos.current_id()
+        if video_id is None or not self._known(video_id):
+            self.player.set_frame_transform(None)
+            return
+        recipe = self.recipe_panel.recipe()
+        background = None
+        if recipe.motion_view:
+            try:
+                background = self.project.background(video_id)
+            except (VideoError, KeyError) as exc:
+                self._warn(exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc))
+                self.recipe_panel.motion_box.setChecked(False)  # re-enters here with motion view off
+                return
+
+        def transform(frame, _index):
+            try:
+                return apply_recipe(frame, recipe, background)
+            except ValueError as exc:  # e.g. crop outside the frame: show the frame unadjusted
+                self._warn(str(exc))
+                return frame
+
+        self.player.set_frame_transform(transform)
+
+    def _warn(self, msg: str) -> None:
+        self.videos.warning_label.setText(msg)
+        self.videos.warning_label.setVisible(True)
+
     def _on_video_selected(self, video_id: str | None) -> None:
         self.player.set_video(None)
         self._close_source()
+        self.recipe_panel.set_video(video_id if video_id is not None and self._known(video_id) else None)
+        self._update_transform()
         if video_id is None:
             return
         source = None
@@ -51,8 +97,7 @@ class VideoWorkspace(QWidget):
                 source.close()
             self.player.set_video(None)
             self.player.view.show_message(msg)
-            self.videos.warning_label.setText(msg)
-            self.videos.warning_label.setVisible(True)
+            self._warn(msg)
             return
         self._source = source
 

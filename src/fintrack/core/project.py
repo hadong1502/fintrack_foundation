@@ -206,14 +206,45 @@ class Project:
 
     def recipe(self, video_id: str) -> AdjustmentRecipe:
         """The video's recipe; identity if unset."""
-        raise NotImplementedError("implemented by ticket #4")
+        from fintrack.core.recipe import AdjustmentRecipe
+
+        self._raw(video_id)
+        stored = self._section("recipes").get(video_id)
+        return AdjustmentRecipe() if stored is None else AdjustmentRecipe.from_dict(stored)
 
     def set_recipe(self, video_ids: Iterable[str], recipe: AdjustmentRecipe) -> None:
-        raise NotImplementedError("implemented by ticket #4")
+        """Store `recipe` for every id (all ids are checked first; an unknown one raises KeyError, nothing changes)."""
+        ids = list(video_ids)
+        for video_id in ids:
+            self._raw(video_id)
+        recipes = self._section("recipes")
+        for video_id in ids:
+            recipes[video_id] = recipe.to_dict()
+        self._changed()
 
     def background(self, video_id: str) -> np.ndarray:
         """The motion-view background, computed once and cached in the project."""
-        raise NotImplementedError("implemented by ticket #4")
+        from fintrack.core.recipe import compute_background
+
+        path = str(Path(self._raw(video_id)["path"]))
+        entry = self._section("backgrounds").get(video_id)
+        if entry is not None and entry.get("source") == path:
+            file = self.folder / entry["file"]
+            if file.is_file():
+                try:
+                    with open(file, "rb") as fh:
+                        return np.load(fh)
+                except (OSError, ValueError):
+                    pass  # unreadable cache: recompute
+        with self.open_video(video_id) as video:
+            background = compute_background(video, 50)
+        rel = f"backgrounds/{video_id}.npy"
+        (self.folder / "backgrounds").mkdir(exist_ok=True)
+        with open(self.folder / rel, "wb") as fh:
+            np.save(fh, background)
+        self._section("backgrounds")[video_id] = {"file": rel, "source": path}
+        self._changed()
+        return background
 
     def frame_selection(self, video_id: str) -> list[int]:
         """Chosen frames, sorted and unique."""

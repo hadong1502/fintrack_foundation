@@ -52,3 +52,17 @@ def write_tif(path, n=20, size=(64, 48), dtype="uint8", rgb=False) -> Path:
     else:
         tifffile.imwrite(str(path), stack, photometric="minisblack")
     return path
+
+
+def write_avi_frames(path, frames, fps=30.0) -> Path:
+    """Write the given uint8 (H, W) frames as a lossless FFV1 avi (3-channel, B=G=R; never isColor=False)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    height, width = frames[0].shape
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"FFV1"), fps, (width, height), True)
+    if not writer.isOpened():
+        raise RuntimeError(f"cannot write FFV1 video to {path}")
+    for frame in frames:
+        writer.write(np.repeat(np.asarray(frame, np.uint8)[:, :, None], 3, axis=2))
+    writer.release()
+    return path
