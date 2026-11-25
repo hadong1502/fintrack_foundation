@@ -355,7 +355,10 @@ class Project:
         """(video_id, frame) -> "approved" | "relabel" | "rejected"."""
         raise NotImplementedError("implemented by ticket #11")
 
-    def set_review_decision(self, video_id: str, frame: int, decision: str) -> None:
+    def set_review_decision(self, video_id: str, frame: int, decision: str | None) -> None:
+        raise NotImplementedError("implemented by ticket #11")
+
+    def approved_labels(self) -> dict[str, dict[int, Pose]]:
         raise NotImplementedError("implemented by ticket #11")
 
     def run_history(self) -> list[dict]:

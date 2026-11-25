@@ -39,6 +39,7 @@ class FrameSelectionPanel(QWidget):
         super().__init__(parent)
         self.predictor_factory = predictor_factory
         self.labeling_window = None
+        self.review_grid = None
         self.workspace = workspace
         self.library = library
         self.device = device
@@ -53,6 +54,8 @@ class FrameSelectionPanel(QWidget):
         self.list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.remove_button = QPushButton("Remove selected", self)
         self.label_button = QPushButton("Label frames", self)
+        self.review_button = QPushButton("Review labels", self)
+        self.review_button.setEnabled(False)
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
 
@@ -66,6 +69,7 @@ class FrameSelectionPanel(QWidget):
         layout.addWidget(self.list)
         layout.addWidget(self.remove_button)
         layout.addWidget(self.label_button)
+        layout.addWidget(self.review_button)
         layout.addWidget(self.status_label)
 
         self.add_button.clicked.connect(self.add_current_frame)
@@ -91,6 +95,9 @@ class FrameSelectionPanel(QWidget):
         for w in (self.add_button, self.auto_button, self.auto_box, self.remove_button):
             w.setEnabled(enabled)
         self.label_button.setEnabled(bool(self._label_items()))
+
+    def open_review(self) -> None:
+        raise NotImplementedError("implemented by ticket #11")
 
     def _label_items(self) -> list[tuple[str, int]]:
         project = self.workspace.project
