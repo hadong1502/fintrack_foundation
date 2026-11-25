@@ -18,6 +18,7 @@ from .errors import ProjectError, VideoError
 from .video import VIDEO_EXTENSIONS, VideoSource
 
 if TYPE_CHECKING:
+    from fintrack.core.annotate import AnnotationSettings
     from fintrack.core.recipe import AdjustmentRecipe
     from fintrack.core.types import Pose
 
@@ -277,6 +278,14 @@ class Project:
             "auto": sorted(f for f, m in marks.items() if m == "auto"),
         }
         self._changed()
+
+    def annotation_settings(self) -> AnnotationSettings:
+        """The saved annotation settings; AnnotationSettings(filters=DEFAULT_FILTERS) if unset."""
+        raise NotImplementedError("implemented by ticket #7")
+
+    def set_annotation_settings(self, settings: AnnotationSettings) -> None:
+        """Store the settings and save the project file."""
+        raise NotImplementedError("implemented by ticket #7")
 
     def labels(self, video_id: str) -> dict[int, Pose]:
         """frame -> label."""

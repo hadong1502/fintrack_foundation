@@ -43,6 +43,19 @@ def _predict_poses(
     return [p.pose for p in predictions]
 
 
+def demo_result(
+    video: VideoSource,
+    frame_index: int,
+    recipe: AdjustmentRecipe,
+    predictor: Predictor,
+    filters: FilterSettings | None = None,
+    tail_chain: bool = True,
+    background: np.ndarray | None = None,
+) -> tuple[Pose, np.ndarray]:
+    """(pose, flags (12,) bool) for frame_index; demo_run(...) == demo_result(...)[0]."""
+    raise NotImplementedError("implemented by ticket #7")
+
+
 def demo_run(
     video: VideoSource,
     frame_index: int,

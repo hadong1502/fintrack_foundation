@@ -22,6 +22,15 @@ class AnnotationSettings:
     labeled_video: bool = False
     quality_report: bool = False
 
+    def to_dict(self) -> dict:
+        """A JSON-ready dict; filters nested as FilterSettings.to_dict()."""
+        raise NotImplementedError("implemented by ticket #7")
+
+    @classmethod
+    def from_dict(cls, d: dict) -> AnnotationSettings:
+        """Inverse of to_dict. Missing keys take their defaults; unknown keys raise ValueError."""
+        raise NotImplementedError("implemented by ticket #7")
+
 
 @dataclass(frozen=True)
 class VideoResult:
