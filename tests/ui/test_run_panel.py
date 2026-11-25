@@ -11,7 +11,7 @@ import os
 from functools import partial
 
 from fakes import FakePredictor
-from job_helpers import coop_heartbeat, fake_annotate, slow_count
+from job_helpers import boom_any, coop_heartbeat, fake_annotate, fake_annotate_slow_second, slow_count
 from synthetic import write_avi
 
 from fintrack.core import JobStatus, ModelLibrary, Project, write_model_package
@@ -192,3 +192,101 @@ def test_closing_window_ends_running_job(qtbot, tmp_path):
         assert os.stat(hb).st_mtime_ns == first
     finally:
         jobs.shutdown()
+
+
+# --- fix round 1 (review of Task 4) ---------------------------------------------------------------------------
+
+def _wait_progress(qtbot, window):
+    qtbot.waitUntil(lambda: window.jobs.progress is not None and window.jobs.progress.fraction > 0, timeout=WAIT)
+
+
+def test_could_not_start_shows_error(qtbot, tmp_path):
+    window, _project, _ids, panel, _out = _setup(qtbot, tmp_path)
+    try:
+        panel.job_fn = lambda progress, cancel, *a: 1  # a lambda cannot be pickled for the job process
+        panel.run_button.click()
+        assert "Could not start the job:" in panel.status_label.text()
+        assert window.jobs.status is JobStatus.IDLE
+        assert panel.run_button.isEnabled()
+    finally:
+        window.jobs.shutdown()
+
+
+def test_cancelled_run_recorded_with_finished_videos(qtbot, tmp_path):
+    window, project, _ids, panel, out = _setup(qtbot, tmp_path)
+    try:
+        panel.job_fn = fake_annotate_slow_second
+        panel.run_button.click()
+        _wait_progress(qtbot, window)
+        panel.cancel_button.click()
+        qtbot.waitUntil(lambda: window.jobs.status is JobStatus.CANCELLED, timeout=WAIT)
+        qtbot.waitUntil(lambda: panel.results_list.count() == 2, timeout=WAIT)
+        rows = [panel.results_list.item(i).text() for i in range(2)]
+        assert "v0.avi: ok" == rows[0] and "failed" in rows[1]
+        record = project.run_history()[-1]
+        assert record["status"] == "cancelled" and record["error"] is None
+        assert [r["ok"] for r in record["results"]] == [True, False]
+        assert (out / "v0_fintrack.csv").exists() and not (out / "v1_fintrack.csv").exists()
+    finally:
+        window.jobs.shutdown()
+
+
+def test_failed_job_recorded_and_shown(qtbot, tmp_path):
+    window, project, _ids, panel, _out = _setup(qtbot, tmp_path)
+    try:
+        panel.job_fn = boom_any
+        panel.run_button.click()
+        qtbot.waitUntil(lambda: "boom" in panel.status_label.text(), timeout=WAIT)
+        qtbot.waitUntil(lambda: "failed - boom" in window.job_label.text(), timeout=WAIT)
+        record = project.run_history()[-1]
+        assert record["status"] == "failed" and "boom" in record["error"]
+        assert panel.run_button.isEnabled() and not panel.cancel_button.isEnabled()
+    finally:
+        window.jobs.shutdown()
+
+
+def test_confirmed_overwrite_runs(qtbot, tmp_path):
+    window, _project, _ids, panel, out = _setup(qtbot, tmp_path)
+    try:
+        out.mkdir()
+        (out / "v0_fintrack.csv").write_text("old")
+        asked = []
+        panel.confirm = lambda message: asked.append(message) or True
+        _run_to_end(qtbot, window, panel)
+        assert len(asked) == 1 and "1 output files already exist" in asked[0]
+        assert window.jobs.status is JobStatus.DONE
+        assert (out / "v0_fintrack.csv").read_text() == "frame,x,y\n"
+    finally:
+        window.jobs.shutdown()
+
+
+def test_history_save_error_still_finishes(qtbot, tmp_path):
+    window, project, _ids, panel, _out = _setup(qtbot, tmp_path)
+    try:
+        def broken(record):
+            raise OSError("disk full")
+
+        project.add_run = broken
+        finished = []
+        panel.jobFinished.connect(finished.append)
+        panel.run_button.click()
+        qtbot.waitUntil(lambda: len(finished) == 1, timeout=WAIT)
+        assert "Could not save run history: disk full" in panel.status_label.text()
+        assert panel.run_button.isEnabled()
+    finally:
+        window.jobs.shutdown()
+
+
+def test_job_label_lifecycle(qtbot, tmp_path):
+    window, _project, _ids, panel, _out = _setup(qtbot, tmp_path, delay=0.5)
+    try:
+        assert window.job_label.text() == "Job: idle"
+        panel.run_button.click()
+        qtbot.waitUntil(lambda: "Annotation run: " in window.job_label.text() and " - " in window.job_label.text(),
+                        timeout=WAIT)
+        qtbot.waitUntil(lambda: "done (2 ok, 0 failed)" in window.job_label.text(), timeout=WAIT)
+        qtbot.wait(400)
+        assert window.job_label.text() == "Annotation run: done (2 ok, 0 failed)"
+        assert not window._job_timer.isActive()
+    finally:
+        window.jobs.shutdown()

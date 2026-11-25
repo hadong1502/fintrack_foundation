@@ -58,12 +58,13 @@ class MainWindow(QMainWindow):
         self._job_timer = QTimer(self)
         self._job_timer.setInterval(100)
         self._job_timer.timeout.connect(self._update_job_label)
-        self._job_timer.start()
         self.statusBar().addPermanentWidget(self.device_label)
         if self.annotate_workspace is not None and self.finetune_workspace is not None:
             annotate, finetune = self.annotate_workspace.videos, self.finetune_workspace.videos
             annotate.videosChanged.connect(finetune.refresh)
             finetune.videosChanged.connect(annotate.refresh)
+        if self.annotate_workspace is not None and self.annotate_workspace.run_panel is not None:
+            self.annotate_workspace.run_panel.jobStarted.connect(self.watch_jobs)
         if self.models_tab is not None and self.annotate_workspace is not None and self.annotate_workspace.demo_panel:
             self.models_tab.modelsChanged.connect(self.annotate_workspace.demo_panel.refresh_models)
         self.resize(1200, 800)
@@ -72,6 +73,11 @@ class MainWindow(QMainWindow):
         _open_windows[id(self)] = self
         self.destroyed.connect(partial(_forget_window, id(self)))
 
+    def watch_jobs(self) -> None:
+        """Keep `job_label` current while a job runs; call after submitting one."""
+        self._job_timer.start()
+        self._update_job_label()
+
     def _update_job_label(self) -> None:
         jobs = self.jobs
         status, name = jobs.status, jobs.name
@@ -79,7 +85,9 @@ class MainWindow(QMainWindow):
             text = "Job: idle"
         elif status is JobStatus.RUNNING:
             progress = jobs.progress
-            text = f"{name}: {round(progress.fraction * 100)}%" if progress is not None else f"{name}: starting"
+            text = f"{name}: starting" if progress is None else (
+                f"{name}: {round(progress.fraction * 100)}%" + (f" - {progress.message}" if progress.message else "")
+            )
         elif status is JobStatus.CANCELLED:
             text = f"{name}: cancelled"
         elif status is JobStatus.FAILED:
@@ -96,13 +104,17 @@ class MainWindow(QMainWindow):
             else:
                 text = f"{name}: done"
         self.job_label.setText(text)
+        if status is not JobStatus.RUNNING:
+            self._job_timer.stop()  # the final text stays until the next job
 
     def closeEvent(self, event) -> None:
         self._job_timer.stop()
-        self.jobs.shutdown()
-        for workspace in (self.annotate_workspace, self.finetune_workspace):
-            if workspace is not None:
-                workspace.shutdown()
+        try:
+            self.jobs.shutdown()
+        finally:
+            for workspace in (self.annotate_workspace, self.finetune_workspace):
+                if workspace is not None:
+                    workspace.shutdown()
         super().closeEvent(event)
 
     def _tab_content(self, title: str) -> QWidget:

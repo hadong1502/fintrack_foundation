@@ -26,6 +26,7 @@ _REASONS = ("Tick the videos to annotate", "Add a model in the Models tab")
 class RunPanel(QWidget):
     """Runs the model on the ticked videos as a background job and shows its progress and results."""
 
+    jobStarted = Signal()
     jobFinished = Signal(object)  # list[VideoResult] or None
 
     def __init__(self, workspace, library: ModelLibrary, runner: JobRunner, device: DeviceInfo | None = None,
@@ -151,7 +152,7 @@ class RunPanel(QWidget):
             self.status_label.setText(str(exc))
             return
         except Exception as exc:  # noqa: BLE001  (unknown model, folder not writable, process start failed)
-            self.status_label.setText(f"Could not start: {exc}")
+            self.status_label.setText(f"Could not start the job: {exc}")
             return
         self._videos, self._folder, self._model_name = paths, str(folder), name
         self._active = True
@@ -162,6 +163,7 @@ class RunPanel(QWidget):
         self.overall_progress.setValue(0)
         self.status_label.setText("Starting...")
         self._timer.start()
+        self.jobStarted.emit()
 
     def _poll(self) -> None:
         status = self.runner.status
@@ -177,22 +179,27 @@ class RunPanel(QWidget):
         self._active = False
         self.cancel_button.setEnabled(False)
         results = None
+        error = None
         if status is JobStatus.FAILED:
             try:
                 self.runner.result()
             except Exception as exc:  # noqa: BLE001
-                self.status_label.setText(f"Failed - {exc}")
+                error = str(exc) or type(exc).__name__
+            self.status_label.setText(f"Failed - {error}")
         else:
             results = self.runner.result()
+            self._show_results(results)
+            ok = sum(1 for r in results if r.ok)
             if status is JobStatus.DONE:
                 self.video_progress.setValue(100)
                 self.overall_progress.setValue(100)
-                self._show_results(results)
-                ok = sum(1 for r in results if r.ok)
                 self.status_label.setText(f"Done: {ok} ok, {len(results) - ok} failed")
-                self._record(results)
             else:
-                self.status_label.setText("Cancelled")
+                self.status_label.setText(f"Cancelled: {ok} of {len(self._videos)} done")
+        try:
+            self._record(status.value, results or [], error)
+        except Exception as exc:  # noqa: BLE001  (e.g. the project file cannot be written)
+            self.status_label.setText(f"Could not save run history: {exc}")
         self._update_state()
         self.jobFinished.emit(results)
 
@@ -202,13 +209,15 @@ class RunPanel(QWidget):
             name = Path(r.video).name
             self.results_list.addItem(f"{name}: ok" if r.ok else f"{name}: failed - {r.error}")
 
-    def _record(self, results) -> None:
+    def _record(self, status: str, results, error: str | None) -> None:
         project = self.workspace.project
         project.add_run({
             "date": datetime.now().isoformat(timespec="seconds"),
             "model": self._model_name,
             "output_dir": self._folder,
             "videos": [str(p) for p in self._videos],
+            "status": status,
+            "error": error,
             "results": [{"video": str(r.video), "ok": r.ok, "error": r.error} for r in results],
             "settings": project.annotation_settings().to_dict(),
         })

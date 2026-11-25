@@ -126,3 +126,31 @@ def fake_annotate(progress, cancel, videos, model, output_dir, settings, device=
         results.append(VideoResult(Path(path), True, (out,)))
         progress(Progress((i + 1) / n, f"Video {i + 1}/{n} {Path(path).name}: done"))
     return results
+
+
+def boom_any(progress, cancel, *args, **kwargs):
+    raise ValueError("boom")
+
+
+def fake_annotate_slow_second(progress, cancel, videos, model, output_dir, settings, device=None):
+    """Like fake_annotate, but video 1 finishes at once and video 2 waits (up to 30 s) for cancel."""
+    from pathlib import Path
+
+    from fintrack.core.annotate import VideoResult
+
+    n = len(videos)
+    results = []
+    for i, (path, _recipe) in enumerate(videos):
+        if i > 0:
+            for _ in range(300):
+                if cancel.cancelled:
+                    break
+                time.sleep(0.1)
+            if cancel.cancelled:
+                results.append(VideoResult(Path(path), False, error="cancelled"))
+                break
+        out = Path(output_dir) / f"{Path(path).stem}_fintrack.csv"
+        out.write_text("frame,x,y\n")
+        results.append(VideoResult(Path(path), True, (out,)))
+        progress(Progress((i + 1) / n, f"Video {i + 1}/{n} {Path(path).name}: done"))
+    return results

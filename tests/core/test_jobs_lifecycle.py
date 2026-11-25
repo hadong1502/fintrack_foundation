@@ -187,3 +187,18 @@ def test_outcome_that_fails_to_unpickle_in_parent_is_a_failure():
     assert runner.status is JobStatus.FAILED  # polling again does not raise
     with pytest.raises(RuntimeError, match="unpickled"):
         runner.result()
+
+
+def test_failed_start_leaves_runner_usable():
+    """Review I1: a job that cannot be started (unpicklable target) raises its own error and leaves the runner idle."""
+    import job_helpers
+    from fintrack.core.jobs import JobRunner, JobStatus
+
+    runner = JobRunner()
+    with pytest.raises(Exception) as excinfo:
+        runner.submit("x", lambda p, c: 1)
+    assert not isinstance(excinfo.value, AssertionError)
+    assert runner.status is JobStatus.IDLE
+    runner.submit("add", job_helpers.add, 2, 3)
+    assert runner.wait(60) is JobStatus.DONE
+    assert runner.result() == 5

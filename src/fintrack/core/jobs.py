@@ -149,8 +149,15 @@ class JobRunner:
             self._proc.start()
             _ACTIVE.add(self)
         except BaseException:
+            # The process never started (e.g. the target cannot be pickled): drop it and leave the runner idle.
+            q = self._queue
             self._status = JobStatus.IDLE
-            self._reap(block=True)
+            self._proc = None
+            self._queue = None
+            self._cancel_event = None
+            if q is not None:
+                q.close()
+                q.cancel_join_thread()
             raise
 
     # --- internals -------------------------------------------------------------------------
@@ -194,6 +201,13 @@ class JobRunner:
         """Join the finished process and close the queue; non-blocking unless `block`."""
         proc, q = self._proc, self._queue
         if proc is None:
+            return
+        if getattr(proc, "_popen", True) is None:  # never started: nothing to join
+            self._proc = None
+            self._queue = None
+            if q is not None:
+                q.close()
+                q.cancel_join_thread()
             return
         proc.join(_EXIT_GRACE if block else 0)
         if proc.is_alive():
