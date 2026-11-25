@@ -16,6 +16,7 @@ from fintrack.core import (
     VideoError,
     auto_adjust,
     crop_offset,
+    demo_frames,
     demo_result,
 )
 from fintrack.ui.pose_overlay import PoseOverlay
@@ -152,6 +153,7 @@ class DemoPanel(QWidget):
         try:
             self._run(name)
         finally:
+            QApplication.processEvents()  # clicks queued while the UI was frozen are dropped: the button is disabled
             text = self.status_label.text()
             self._busy = False
             self._update_state()
@@ -173,6 +175,10 @@ class DemoPanel(QWidget):
         frame = ws.player.current_frame
         try:
             background = ws.project.background(video_id) if recipe.motion_view else None
+            filters = self.filters
+            n = len(demo_frames(frame, source.n_frames)) if filters is not None and filters.max_speed is not None else 1
+            self.status_label.setText(f"Running demo on {n} frame{'s' if n != 1 else ''}…")
+            QApplication.processEvents()
             pose, flags = demo_result(
                 source, frame, recipe, predictor,
                 filters=self.filters, tail_chain=self.tail_chain, background=background,

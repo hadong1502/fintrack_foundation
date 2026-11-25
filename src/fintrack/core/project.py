@@ -283,13 +283,15 @@ class Project:
     def annotation_settings(self) -> AnnotationSettings:
         """The saved annotation settings; AnnotationSettings(filters=DEFAULT_FILTERS) if unset."""
         from fintrack.core.annotate import AnnotationSettings  # lazy: annotate imports project-side types
-        from fintrack.core.filters import DEFAULT_FILTERS
+        from fintrack.core.filters import DEFAULT_FILTERS, validate_filters
 
         raw = self._data.get("annotation_settings")
         if not raw or not isinstance(raw, dict):
             return AnnotationSettings(filters=DEFAULT_FILTERS)
         try:
-            return AnnotationSettings.from_dict(raw)
+            settings = AnnotationSettings.from_dict(raw)
+            validate_filters(settings.filters)  # out-of-range hand edits count as corrupt
+            return settings
         except (TypeError, ValueError, AttributeError):
             return AnnotationSettings(filters=DEFAULT_FILTERS)
 

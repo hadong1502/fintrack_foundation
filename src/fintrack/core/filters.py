@@ -50,7 +50,8 @@ class FilterResult:
     flags: np.ndarray  # (T, 12) bool: low likelihood, removed or filled
 
 
-def _validate(settings: FilterSettings) -> None:
+def validate_filters(settings: FilterSettings) -> None:
+    """ValueError when a setting is out of range (the check apply_filters runs first)."""
     if settings.cutoff_action not in ("flag", "remove"):
         raise ValueError(f"cutoff_action must be 'flag' or 'remove', got {settings.cutoff_action!r}")
     c = settings.likelihood_cutoff
@@ -115,7 +116,7 @@ def _fill_gaps(frames: np.ndarray, xy: np.ndarray, max_gap: int) -> np.ndarray:
 
 def apply_filters(track: PoseTrack, settings: FilterSettings) -> FilterResult:
     """Likelihood cut-off, then speed limit (with re-anchoring), then gap fill. The input is not modified."""
-    _validate(settings)
+    validate_filters(settings)
     frames = np.array(track.frames)
     xy = np.array(track.xy, dtype=float)
     lik = np.array(track.likelihood, dtype=float)

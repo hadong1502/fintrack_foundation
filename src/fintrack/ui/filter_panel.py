@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fintrack.core import DEFAULT_MAX_SPEED, AnnotationSettings, FilterSettings, Project
+from fintrack.core import DEFAULT_MAX_SPEED, DEMO_WINDOW, AnnotationSettings, FilterSettings, Project
 
 DEFAULT_CUTOFF = 0.6
 
@@ -53,7 +53,7 @@ class FilterPanel(QWidget):
         self.speed_spin.setValue(DEFAULT_MAX_SPEED if f.max_speed is None else f.max_speed)
 
         self.gap_spin = QSpinBox(self)
-        self.gap_spin.setRange(0, 100)
+        self.gap_spin.setRange(0, DEMO_WINDOW)
         self.gap_spin.setSuffix(" frames")
         self.gap_spin.setValue(f.max_gap)
 
@@ -66,6 +66,8 @@ class FilterPanel(QWidget):
         layout.addRow("Max speed", self.speed_spin)
         layout.addRow("Fill gaps up to", self.gap_spin)
 
+        for spin in (self.cutoff_spin, self.speed_spin, self.gap_spin):
+            spin.setKeyboardTracking(False)  # typing commits on Enter or focus loss, not on every key
         self._sync_enabled()
         for box in (self.tail_chain_box, self.cutoff_box, self.speed_box):
             box.toggled.connect(self._changed)
@@ -78,6 +80,7 @@ class FilterPanel(QWidget):
         self.cutoff_spin.setEnabled(on)
         self.action_box.setEnabled(on)
         self.speed_spin.setEnabled(self.speed_box.isChecked())
+        self.gap_spin.setEnabled(self.speed_box.isChecked())  # gap fill only runs with a speed limit
 
     def settings(self) -> AnnotationSettings:
         current = self.project.annotation_settings()
