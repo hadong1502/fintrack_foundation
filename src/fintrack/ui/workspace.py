@@ -43,6 +43,11 @@ class VideoWorkspace(QWidget):
             self.sourceChanged.connect(self.demo_panel.clear)
             self.side_panel.addWidget(self.filter_panel)
             self.side_panel.addWidget(self.demo_panel)
+            if runner is not None:
+                from fintrack.ui.run_panel import RunPanel
+
+                self.run_panel = RunPanel(self, library, runner, device)
+                self.side_panel.addWidget(self.run_panel)
 
         if selection:
             from fintrack.ui.frame_selection_panel import FrameSelectionPanel

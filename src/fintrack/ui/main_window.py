@@ -5,10 +5,10 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 
-from fintrack.core.jobs import JobRunner
+from fintrack.core.jobs import JobRunner, JobStatus
 
 if TYPE_CHECKING:
     from fintrack.core import DeviceInfo, ModelLibrary, Project
@@ -55,6 +55,10 @@ class MainWindow(QMainWindow):
         self.device_label = QLabel("Device: not checked" if device is None else f"Device: {device.description}")
         self.job_label = QLabel("Job: idle")
         self.statusBar().addPermanentWidget(self.job_label)
+        self._job_timer = QTimer(self)
+        self._job_timer.setInterval(100)
+        self._job_timer.timeout.connect(self._update_job_label)
+        self._job_timer.start()
         self.statusBar().addPermanentWidget(self.device_label)
         if self.annotate_workspace is not None and self.finetune_workspace is not None:
             annotate, finetune = self.annotate_workspace.videos, self.finetune_workspace.videos
@@ -68,7 +72,34 @@ class MainWindow(QMainWindow):
         _open_windows[id(self)] = self
         self.destroyed.connect(partial(_forget_window, id(self)))
 
+    def _update_job_label(self) -> None:
+        jobs = self.jobs
+        status, name = jobs.status, jobs.name
+        if status is JobStatus.IDLE:
+            text = "Job: idle"
+        elif status is JobStatus.RUNNING:
+            progress = jobs.progress
+            text = f"{name}: {round(progress.fraction * 100)}%" if progress is not None else f"{name}: starting"
+        elif status is JobStatus.CANCELLED:
+            text = f"{name}: cancelled"
+        elif status is JobStatus.FAILED:
+            try:
+                jobs.result()
+                text = f"{name}: failed"
+            except Exception as exc:  # noqa: BLE001
+                text = f"{name}: failed - {exc}"
+        else:
+            value = jobs.result()
+            if isinstance(value, list) and value and all(hasattr(r, "ok") for r in value):
+                ok = sum(1 for r in value if r.ok)
+                text = f"{name}: done ({ok} ok, {len(value) - ok} failed)"
+            else:
+                text = f"{name}: done"
+        self.job_label.setText(text)
+
     def closeEvent(self, event) -> None:
+        self._job_timer.stop()
+        self.jobs.shutdown()
         for workspace in (self.annotate_workspace, self.finetune_workspace):
             if workspace is not None:
                 workspace.shutdown()
@@ -80,7 +111,7 @@ class MainWindow(QMainWindow):
 
             workspace = VideoWorkspace(
                 self.project, library=self.library, device=self.device, demo=(title == "Annotate"),
-                selection=(title == "Fine-tune"),
+                selection=(title == "Fine-tune"), runner=self.jobs,
             )
             if title == "Annotate":
                 self.annotate_workspace = workspace
