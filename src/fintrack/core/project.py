@@ -308,6 +308,10 @@ class Project:
         """Writes CollectedData and the adjusted PNGs."""
         raise NotImplementedError("implemented by ticket #10")
 
+    def label_image_path(self, video_id: str, frame: int) -> Path:
+        """<project>/labels/<video_id>/img000123.png (the file need not exist)."""
+        raise NotImplementedError("implemented by ticket #10")
+
     def review_decisions(self) -> dict[tuple[str, int], str]:
         """(video_id, frame) -> "approved" | "relabel" | "rejected"."""
         raise NotImplementedError("implemented by ticket #11")
