@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import sys
 
-import fintrack  # noqa: F401  (sets the thread limits before numpy or Qt are imported)
-
 
 def main(argv: list[str] | None = None) -> int:
     """Start the Qt app and show the main window; returns the exit code of the event loop."""

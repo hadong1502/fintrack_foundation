@@ -1,0 +1,47 @@
+"""The main window: one tab per workflow (Annotate, Fine-tune, Models, Settings)."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
+
+if TYPE_CHECKING:
+    from fintrack.core import Project
+
+TAB_TITLES = ("Annotate", "Fine-tune", "Models", "Settings")
+
+# Open main windows, keyed by id. A main window stays alive until it is closed, even when the code that opened
+# it (e.g. the start dialog) drops its reference; closing deletes it and removes it from here.
+_open_windows: dict[int, MainWindow] = {}
+
+
+def _placeholder(title: str) -> QWidget:
+    """Stand-in tab content until the ticket that builds the tab lands."""
+    label = QLabel(f"{title}: coming soon")
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return label
+
+
+class MainWindow(QMainWindow):
+    """Main window whose central widget is the tab widget `tabs`."""
+
+    def __init__(self, project: Project | None = None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.project = project
+        self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
+        self.tabs = QTabWidget(self)
+        for title in TAB_TITLES:
+            self.tabs.addTab(_placeholder(title), title)
+        self.setCentralWidget(self.tabs)
+        self.resize(1200, 800)
+
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        _open_windows[id(self)] = self
+        self.destroyed.connect(partial(_forget_window, id(self)))
+
+
+def _forget_window(key: int, *_signal_args) -> None:
+    _open_windows.pop(key, None)
