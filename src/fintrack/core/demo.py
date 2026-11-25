@@ -16,6 +16,11 @@ if TYPE_CHECKING:
 DEMO_WINDOW: int = 15  # frames on each side used by the time filters
 
 
+def demo_frames(frame_index: int, n_frames: int, window: int = DEMO_WINDOW) -> range:
+    """Frames the time filters see for a demo run: frame_index +- window, clipped to [0, n_frames)."""
+    raise NotImplementedError("implemented by ticket #6")
+
+
 def demo_run(
     video: VideoSource,
     frame_index: int,
