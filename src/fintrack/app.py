@@ -20,6 +20,26 @@ def _start(folder: str | None):
     return None, StartDialog()
 
 
+def _services():
+    """Return (library, device, problems): the model library and compute device, each None if it failed.
+
+    Start-up must not crash on either; `problems` holds a message per failure for the status bar.
+    """
+    import fintrack.core as core
+
+    problems: list[str] = []
+    library = device = None
+    try:
+        library = core.ModelLibrary()
+    except Exception as err:
+        problems.append(f"Model library unavailable: {err}")
+    try:
+        device = core.select_device()
+    except Exception as err:
+        problems.append(f"Device check failed: {err}")
+    return library, device, problems
+
+
 def main(argv: list[str] | None = None) -> int:
     """Start the Qt app; an optional first argument is a project folder to open directly.
 
@@ -38,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return 0
         project = dialog.project
-    window = MainWindow(project)
+    library, device, problems = _services()
+    window = MainWindow(project, library=library, device=device)
+    if problems:
+        window.statusBar().showMessage("; ".join(problems))
     window.show()
     return app.exec()

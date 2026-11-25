@@ -24,7 +24,15 @@ from fintrack.core.finetune import FineTuneResult, FineTuneSettings, fine_tune
 from fintrack.core.jobs import JobRunner, JobStatus
 from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, TAIL_KEYPOINTS
 from fintrack.core.labels import check_labels, read_collected_data, write_collected_data
-from fintrack.core.models import ModelLibrary, default_library_path
+from fintrack.core.models import (
+    BASE_MODEL_NAME,
+    MODEL_FORMAT_VERSION,
+    MODEL_MANIFEST,
+    ModelLibrary,
+    default_library_path,
+    read_model_info,
+    write_model_package,
+)
 from fintrack.core.predictor import Predictor
 from fintrack.core.project import PROJECT_FILE, PROJECT_SCHEMA_VERSION, Project, VideoEntry
 from fintrack.core.recipe import AdjustmentRecipe, apply_recipe, compute_background, crop_offset
@@ -56,7 +64,8 @@ __all__ = [
     # labels and QC
     "read_collected_data", "write_collected_data", "check_labels",
     # model library, device, predictor
-    "default_library_path", "ModelLibrary", "DeviceInfo", "select_device", "Predictor",
+    "default_library_path", "ModelLibrary", "MODEL_MANIFEST", "MODEL_FORMAT_VERSION", "BASE_MODEL_NAME",
+    "write_model_package", "read_model_info", "DeviceInfo", "select_device", "Predictor",
     # tail-chain search, filters
     "tail_chain_search", "FilterSettings", "FilterResult", "apply_filters",
     # demo run, auto-adjust, auto-select
