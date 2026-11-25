@@ -176,3 +176,11 @@ def test_drag_after_toggle_original_in_cropped_view(qtbot, tmp_path):
     window.view.fit()
     drag_view(window.view, vpos(window.view, 30, 15), vpos(window.view, 40, 25))
     assert xy(window, "eye_left") == pytest.approx((40, 25), abs=TOL)
+
+
+def test_click_on_image_edge_is_clamped(qtbot, tmp_path):
+    # Carry from the Task 2 re-review: the outer half-pixel border clamps to [0, w-1] x [0, h-1] like drags.
+    project, (vid,) = make_project(tmp_path)  # 64x48, uncropped
+    window = open_window(qtbot, project, [(vid, 3)])
+    click_view(window.view, window.view.mapFromScene(QPointF(64 - 0.1, 48 - 0.1)))
+    assert xy(window, "eye_left") == pytest.approx((63, 47), abs=0.01)

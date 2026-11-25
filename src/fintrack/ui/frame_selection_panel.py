@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fintrack.core import Predictor, VideoError, auto_select
+from fintrack.core import ModelInfo, Predictor, VideoError, auto_select
 
 DEFAULT_FRAMES_PER_VIDEO = 20
 _FRAME_ROLE = Qt.ItemDataRole.UserRole
@@ -24,8 +26,18 @@ _FRAME_ROLE = Qt.ItemDataRole.UserRole
 class FrameSelectionPanel(QWidget):
     """Edits `Project.frame_selection` of the current video; marks (manual/auto) are stored in the project."""
 
-    def __init__(self, workspace, library=None, device=None, parent=None):
+    def __init__(
+        self,
+        workspace,
+        library=None,
+        device=None,
+        parent=None,
+        *,
+        predictor_factory: Callable[[ModelInfo, str | None], Predictor] = Predictor,
+    ):
         super().__init__(parent)
+        self.predictor_factory = predictor_factory
+        self.labeling_window = None
         self.workspace = workspace
         self.library = library
         self.device = device
@@ -39,6 +51,7 @@ class FrameSelectionPanel(QWidget):
         self.list = QListWidget(self)
         self.list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.remove_button = QPushButton("Remove selected", self)
+        self.label_button = QPushButton("Label frames", self)
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
 
@@ -51,6 +64,7 @@ class FrameSelectionPanel(QWidget):
         layout.addLayout(row)
         layout.addWidget(self.list)
         layout.addWidget(self.remove_button)
+        layout.addWidget(self.label_button)
         layout.addWidget(self.status_label)
 
         self.add_button.clicked.connect(self.add_current_frame)
@@ -92,6 +106,9 @@ class FrameSelectionPanel(QWidget):
         project = self.workspace.project
         project.set_frame_selection(video_id, [f for f in project.frame_selection(video_id) if f not in drop])
         self.refresh()
+
+    def open_labeling(self) -> None:
+        raise NotImplementedError
 
     def release(self) -> None:
         self._predictors.clear()
