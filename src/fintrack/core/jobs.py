@@ -34,6 +34,11 @@ class JobRunner:
     def progress(self) -> Progress | None:
         raise NotImplementedError("implemented by ticket #12")
 
+    @property
+    def name(self) -> str | None:
+        """Name of the current or last job."""
+        raise NotImplementedError("implemented by ticket #12")
+
     def cancel(self) -> None:
         raise NotImplementedError("implemented by ticket #12")
 
