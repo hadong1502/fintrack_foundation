@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 
 if TYPE_CHECKING:
-    from fintrack.core import Project
+    from fintrack.core import DeviceInfo, ModelLibrary, Project
     from fintrack.ui.workspace import VideoWorkspace
 
 TAB_TITLES = ("Annotate", "Fine-tune", "Models", "Settings")
@@ -29,9 +29,18 @@ def _placeholder(title: str) -> QWidget:
 class MainWindow(QMainWindow):
     """Main window whose central widget is the tab widget `tabs`."""
 
-    def __init__(self, project: Project | None = None, parent: QWidget | None = None):
+    def __init__(
+        self,
+        project: Project | None = None,
+        parent: QWidget | None = None,
+        *,
+        library: ModelLibrary | None = None,
+        device: DeviceInfo | None = None,
+    ):
         super().__init__(parent)
         self.project = project
+        self.library = library
+        self.models_tab = None
         self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
         self.tabs = QTabWidget(self)
         self.annotate_workspace: VideoWorkspace | None = None
@@ -39,6 +48,8 @@ class MainWindow(QMainWindow):
         for title in TAB_TITLES:
             self.tabs.addTab(self._tab_content(title), title)
         self.setCentralWidget(self.tabs)
+        self.device_label = QLabel("Device: not checked" if device is None else f"Device: {device.description}")
+        self.statusBar().addPermanentWidget(self.device_label)
         if self.annotate_workspace is not None and self.finetune_workspace is not None:
             annotate, finetune = self.annotate_workspace.videos, self.finetune_workspace.videos
             annotate.videosChanged.connect(finetune.refresh)
@@ -65,6 +76,11 @@ class MainWindow(QMainWindow):
             else:
                 self.finetune_workspace = workspace
             return workspace
+        if self.library is not None and title == "Models":
+            from fintrack.ui.models_tab import ModelsTab
+
+            self.models_tab = ModelsTab(self.library)
+            return self.models_tab
         return _placeholder(title)
 
 
