@@ -1,0 +1,68 @@
+"""fintrack core: all logic, UI-free.
+
+Every public name is re-exported here; import from `fintrack.core`, not from its private modules. This package
+imports neither Qt nor torch/DeepLabCut (those are imported lazily inside the functions that need them).
+"""
+
+from __future__ import annotations
+
+from fintrack.core.annotate import AnnotationSettings, VideoResult, annotate_videos
+from fintrack.core.autoadjust import auto_adjust
+from fintrack.core.autoselect import auto_select
+from fintrack.core.demo import DEMO_WINDOW, demo_run
+from fintrack.core.device import DeviceInfo, select_device
+from fintrack.core.errors import (
+    FintrackError,
+    JobBusyError,
+    ModelError,
+    ProjectError,
+    ReadOnlyModelError,
+    VideoError,
+)
+from fintrack.core.filters import FilterResult, FilterSettings, apply_filters
+from fintrack.core.finetune import FineTuneResult, FineTuneSettings, fine_tune
+from fintrack.core.jobs import JobRunner, JobStatus
+from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, TAIL_KEYPOINTS
+from fintrack.core.labels import check_labels, read_collected_data, write_collected_data
+from fintrack.core.models import ModelLibrary, default_library_path
+from fintrack.core.predictor import Predictor
+from fintrack.core.project import PROJECT_SCHEMA_VERSION, Project, VideoEntry
+from fintrack.core.recipe import AdjustmentRecipe, apply_recipe, compute_background, crop_offset
+from fintrack.core.tailchain import tail_chain_search
+from fintrack.core.types import (
+    CancelToken,
+    ModelInfo,
+    Pose,
+    PoseTrack,
+    Prediction,
+    Progress,
+    ProgressCallback,
+    QCFlag,
+    ScoreMaps,
+)
+from fintrack.core.video import VIDEO_EXTENSIONS, VideoSource, open_video
+
+__all__ = [
+    # shared types
+    "KEYPOINTS", "TAIL_KEYPOINTS", "KEYPOINT_COLORS", "Pose", "PoseTrack", "AdjustmentRecipe", "ModelInfo",
+    "QCFlag", "ScoreMaps", "Prediction", "CancelToken", "Progress", "ProgressCallback", "PROJECT_SCHEMA_VERSION",
+    "FintrackError", "ProjectError", "VideoError", "ModelError", "ReadOnlyModelError", "JobBusyError",
+    # video source
+    "VideoSource", "open_video", "VIDEO_EXTENSIONS",
+    # adjustment recipes
+    "apply_recipe", "compute_background", "crop_offset",
+    # project
+    "VideoEntry", "Project",
+    # labels and QC
+    "read_collected_data", "write_collected_data", "check_labels",
+    # model library, device, predictor
+    "default_library_path", "ModelLibrary", "DeviceInfo", "select_device", "Predictor",
+    # tail-chain search, filters
+    "tail_chain_search", "FilterSettings", "FilterResult", "apply_filters",
+    # demo run, auto-adjust, auto-select
+    "DEMO_WINDOW", "demo_run", "auto_adjust", "auto_select",
+    # jobs, annotation run
+    "AnnotationSettings", "VideoResult", "annotate_videos", "JobStatus", "JobRunner",
+    # fine-tuning
+    "FineTuneSettings", "FineTuneResult", "fine_tune",
+]
