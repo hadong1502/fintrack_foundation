@@ -90,3 +90,31 @@ def test_removed_non_default_keeps_default(tmp_path):
     lib.set_default("a")
     lib.remove("b")
     assert lib.default().name == "a"
+
+
+def _edit_manifest(pkg, **changes):
+    m = json.loads((pkg / MODEL_MANIFEST).read_text())
+    m.update(changes)
+    (pkg / MODEL_MANIFEST).write_text(json.dumps(m))
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("created", 5), ("training_data", 1), ("parent", 3), ("is_base", "false"), ("settings", [1]),
+     ("heldout_error_px", "x"), ("name", 7), ("keypoints", [1, 2])],
+)
+def test_read_model_info_rejects_wrong_typed_field(tmp_path, field, value):
+    pkg = _pkg(tmp_path)
+    _edit_manifest(pkg, **{field: value})
+    with pytest.raises(ModelError):
+        read_model_info(pkg)
+
+
+def test_one_wrong_typed_package_does_not_break_list(tmp_path):
+    lib = ModelLibrary(tmp_path / "lib")
+    lib.import_package(_pkg(tmp_path, "good"))
+    bad = _pkg(tmp_path, "bad")
+    lib.import_package(bad)
+    _edit_manifest(lib.root / "bad", created=5)
+    assert [m.name for m in lib.list()] == ["good"]
+    assert lib.get("good").name == "good"

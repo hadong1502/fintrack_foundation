@@ -38,7 +38,11 @@ def _check_name(name: object) -> str:
 
 
 def _check_keypoints(keypoints: object) -> list[str]:
-    if not isinstance(keypoints, (list, tuple)) or list(keypoints) != list(KEYPOINTS):
+    if (
+        not isinstance(keypoints, (list, tuple))
+        or not all(isinstance(k, str) for k in keypoints)
+        or list(keypoints) != list(KEYPOINTS)
+    ):
         raise ModelError(f"model keypoints {keypoints!r} are not the fintrack keypoints {list(KEYPOINTS)!r}")
     return list(keypoints)
 
@@ -133,16 +137,27 @@ def read_model_info(package_dir: str | os.PathLike) -> ModelInfo:
             raise ModelError(f"{manifest_path}: invalid {key} path {rel!r}")
         if not (folder / rel).is_file():
             raise ModelError(f"model package {name!r} is missing its {key} file ({rel})")
-    settings = data.get("settings") or {}
+    settings = data.get("settings", {})
     if not isinstance(settings, dict):
         raise ModelError(f"{manifest_path}: settings must be an object")
     heldout = data.get("heldout_error_px")
     if heldout is not None and (isinstance(heldout, bool) or not isinstance(heldout, (int, float))):
         raise ModelError(f"{manifest_path}: heldout_error_px must be a number or null")
+    created = data.get("created", "")
+    training_data = data.get("training_data", "")
+    parent = data.get("parent")
+    is_base = data.get("is_base", False)
+    if not isinstance(created, str):
+        raise ModelError(f"{manifest_path}: created must be a string")
+    if not isinstance(training_data, str):
+        raise ModelError(f"{manifest_path}: training_data must be a string")
+    if parent is not None and not isinstance(parent, str):
+        raise ModelError(f"{manifest_path}: parent must be a string or null")
+    if not isinstance(is_base, bool):
+        raise ModelError(f"{manifest_path}: is_base must be true or false")
     return ModelInfo(
-        name=name, path=folder, keypoints=tuple(kp), parent=data.get("parent"),
-        created=data.get("created") or "", training_data=data.get("training_data") or "",
-        settings=settings, heldout_error_px=heldout, is_base=bool(data.get("is_base", False)),
+        name=name, path=folder, keypoints=tuple(kp), parent=parent, created=created, training_data=training_data,
+        settings=settings, heldout_error_px=heldout, is_base=is_base,
     )
 
 
