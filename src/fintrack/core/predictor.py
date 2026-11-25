@@ -127,4 +127,4 @@ class Predictor:
 
 def batch_size_for(height: int, width: int, budget: int = 1_300_000, max_batch: int = 16) -> int:
     """max(1, min(max_batch, budget // (height * width)))."""
-    raise NotImplementedError("implemented by ticket #12 task 2")
+    return max(1, min(max_batch, budget // (height * width)))

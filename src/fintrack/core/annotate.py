@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fintrack.core.filters import FilterSettings, apply_filters  # noqa: F401  (tests monkeypatch annotate.apply_filters)
+import numpy as np
+
+import fintrack
+
+from fintrack.core.annotate_outputs import pose_table
+from fintrack.core.filters import FilterSettings, apply_filters  # tests monkeypatch annotate.apply_filters
+from fintrack.core.predictor import batch_size_for
+from fintrack.core.recipe import apply_recipe, compute_background, crop_offset
+from fintrack.core.tailchain import tail_chain_search
+from fintrack.core.types import PoseTrack, Progress
+from fintrack.core.video import VideoSource
 
 if TYPE_CHECKING:
     from fintrack.core.recipe import AdjustmentRecipe
@@ -57,6 +69,130 @@ class VideoResult:
     error: str | None = None
 
 
+GAP_FILLED_LIKELIHOOD: float = 0.0  # likelihood written for gap-filled points
+
+
+class _Cancelled(Exception):
+    pass
+
+
+class _Box:
+    """Holds the predictor, which is loaded on the first readable video when none was passed in."""
+
+    def __init__(self, value):
+        self.value = value
+
+
+def split_progress(fraction: float, n_videos: int) -> tuple[int, float]:
+    """Overall fraction -> (video_index, video_fraction); index clamped to n_videos - 1."""
+    scaled = fraction * n_videos
+    index = min(max(int(scaled), 0), n_videos - 1)
+    return index, scaled - index
+
+
+def output_paths(videos: Sequence[str | os.PathLike], output_dir: str | os.PathLike) -> list[dict[str, Path]]:
+    """Per video the keys h5, csv, json, labeled, quality; repeated stems get _2, _3 ... in run order."""
+    out = Path(output_dir)
+    seen: dict[str, int] = {}
+    result = []
+    for v in videos:
+        stem = Path(v).stem
+        seen[stem] = seen.get(stem, 0) + 1
+        name = stem if seen[stem] == 1 else f"{stem}_{seen[stem]}"
+        base = f"{name}_fintrack"
+        result.append(
+            {
+                "h5": out / f"{base}.h5",
+                "csv": out / f"{base}.csv",
+                "json": out / f"{base}.json",
+                "labeled": out / f"{base}_labeled.mp4",
+                "quality": out / f"{base}_quality.html",
+            }
+        )
+    return result
+
+
+def run_annotation(progress, cancel, videos, model, output_dir, settings, device=None) -> list[VideoResult]:
+    """Job adapter for JobRunner.submit: calls annotate_videos(videos, model, output_dir, settings, progress, cancel, device)."""
+    return annotate_videos(videos, model, output_dir, settings, progress, cancel, device)
+
+
+def _filters_off(f: FilterSettings) -> bool:
+    # Gap fill only runs together with a speed limit, so max_gap does not matter here.
+    return f.likelihood_cutoff is None and f.max_speed is None
+
+
+def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progress, cancel, box, batch_size, device, scorer):
+    """Annotate one video and return its output files. Raises _Cancelled. Temporary files are removed on any exit."""
+    name = Path(path).name
+
+    def report(k: int, total: int) -> None:
+        if progress is not None:
+            progress(Progress((index + k / total) / n_videos, f"Video {index + 1}/{n_videos} {name}: frame {k}/{total}"))
+
+    with VideoSource(path) as video:
+        total = video.n_frames
+        fps = video.fps
+        background = compute_background(video) if recipe.motion_view else None
+        offset = crop_offset(recipe)
+        if recipe.crop is not None:
+            height, width = recipe.crop[3], recipe.crop[2]
+        else:
+            height, width = video.height, video.width
+        bs = batch_size if batch_size is not None else batch_size_for(height, width)
+        if box.value is None:
+            from fintrack.core.predictor import Predictor
+
+            box.value = Predictor(model, device, batch_size=bs)
+        box.value.batch_size = bs
+
+        poses = []  # only poses are kept, never frames or score maps
+        for start in range(0, total, bs):
+            report(start, total)
+            if cancel is not None and cancel.cancelled:
+                raise _Cancelled
+            chunk = [apply_recipe(video.frame(i), recipe, background) for i in range(start, min(start + bs, total))]
+            for pr in box.value.predict(chunk, return_scoremaps=settings.tail_chain, offset=offset):
+                poses.append(tail_chain_search(pr.scoremaps) if settings.tail_chain else pr.pose)
+        report(total, total)
+
+    xy = np.stack([np.asarray(p.xy, dtype=float) for p in poses])
+    lik = np.stack([np.asarray(p.likelihood, dtype=float) for p in poses])
+    track = PoseTrack(frames=np.arange(total), xy=xy, likelihood=lik)
+    if not _filters_off(settings.filters):
+        track = apply_filters(track, settings.filters).track  # one call over the whole video
+    table = pose_table(track, scorer)
+
+    dev = getattr(box.value, "device", None)
+    record = {
+        "video": str(Path(path).resolve()),
+        "model": {"name": model.name, "parent": model.parent, "created": model.created},
+        "recipe": recipe.to_dict(),
+        "settings": settings.to_dict(),
+        "app_version": fintrack.__version__,
+        "date": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "fps": fps,
+        "n_frames": total,
+        "device": getattr(dev, "device", device),
+        "scorer": scorer,
+        "outputs": [paths[k].name for k in ("h5", "csv", "json")],
+        "gap_filled_likelihood": GAP_FILLED_LIKELIHOOD,
+    }
+    keys = ("h5", "csv", "json")
+    parts = {k: paths[k].with_name(paths[k].name + ".part") for k in keys}
+    try:
+        paths["h5"].parent.mkdir(parents=True, exist_ok=True)
+        table.to_hdf(parts["h5"], key="df_with_missing", mode="w")
+        table.to_csv(parts["csv"])
+        parts["json"].write_text(json.dumps(record, indent=2), encoding="utf-8")
+        for k in keys:
+            os.replace(parts[k], paths[k])
+    finally:
+        for part in parts.values():
+            part.unlink(missing_ok=True)
+    return tuple(paths[k] for k in keys)
+
+
 def annotate_videos(
     videos: Sequence[tuple[str | os.PathLike, AdjustmentRecipe]],
     model: ModelInfo,
@@ -69,23 +205,24 @@ def annotate_videos(
     predictor: Predictor | None = None,
     batch_size: int | None = None,
 ) -> list[VideoResult]:
-    """Writes <stem>_fintrack.h5/.csv/.json (+ optional _fintrack_labeled.mp4, _fintrack_quality.html)."""
-    raise NotImplementedError("implemented by ticket #12 task 2")
+    """Writes <stem>_fintrack.h5/.csv/.json (+ optional _fintrack_labeled.mp4, _fintrack_quality.html).
 
-
-GAP_FILLED_LIKELIHOOD: float = 0.0
-
-
-def run_annotation(progress, cancel, videos, model, output_dir, settings, device=None) -> list[VideoResult]:
-    """Job adapter for JobRunner.submit: calls annotate_videos(videos, model, output_dir, settings, progress, cancel, device)."""
-    raise NotImplementedError("implemented by ticket #12 task 2")
-
-
-def split_progress(fraction: float, n_videos: int) -> tuple[int, float]:
-    """Overall fraction -> (video_index, video_fraction); index clamped to n_videos - 1."""
-    raise NotImplementedError("implemented by ticket #12 task 2")
-
-
-def output_paths(videos: Sequence[str | os.PathLike], output_dir: str | os.PathLike) -> list[dict[str, Path]]:
-    """Per video the keys h5, csv, json, labeled, quality; repeated stems get _2, _3 ... in run order."""
-    raise NotImplementedError("implemented by ticket #12 task 2")
+    This task writes the pose files and the record; the labeled video and quality report come from later tasks.
+    """
+    n = len(videos)
+    all_paths = output_paths([v for v, _ in videos], output_dir)
+    scorer = f"fintrack_{model.name}"
+    box = _Box(predictor)
+    results: list[VideoResult] = []
+    for i, ((path, recipe), paths) in enumerate(zip(videos, all_paths)):
+        try:
+            outputs = _annotate_one(i, n, path, recipe, model, paths, settings, progress, cancel, box, batch_size, device, scorer)
+            results.append(VideoResult(Path(path), True, outputs))
+        except _Cancelled:
+            results.append(VideoResult(Path(path), False, error="cancelled"))
+            return results
+        except Exception as err:
+            results.append(VideoResult(Path(path), False, error=f"{path}: {err}"))
+        if progress is not None:
+            progress(Progress((i + 1) / n, f"Video {i + 1}/{n} {Path(path).name}: done"))
+    return results
