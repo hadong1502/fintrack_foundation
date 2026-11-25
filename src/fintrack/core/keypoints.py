@@ -19,3 +19,11 @@ KEYPOINT_COLORS: dict[str, tuple[int, int, int]] = {
     "swimbladder": (255, 255, 0),
     **{f"tail{k}": _tail_color(k) for k in range(1, 10)},
 }
+
+# Skeleton edges drawn between visible keypoints: both eyes to the swim bladder, then the swim bladder down the tail.
+SKELETON: tuple[tuple[str, str], ...] = (
+    ("eye_left", "swimbladder"),
+    ("eye_right", "swimbladder"),
+    ("swimbladder", "tail1"),
+    *((f"tail{k}", f"tail{k + 1}") for k in range(1, 9)),
+)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from fintrack.core import Project, VideoError, VideoSource, apply_recipe
@@ -13,9 +14,12 @@ from fintrack.ui.video_list import VideoListWidget
 class VideoWorkspace(QWidget):
     """Owns the open `VideoSource` of the selected video and feeds it to the player."""
 
-    def __init__(self, project: Project, parent=None):
+    sourceChanged = Signal()  # after a video selection has been handled and `current_source()` is up to date
+
+    def __init__(self, project: Project, parent=None, *, library=None, device=None, demo: bool = False):
         super().__init__(parent)
         self.project = project
+        self.demo_panel = None  # a DemoPanel when demo=True and a library is given (ticket #6)
         self._source: VideoSource | None = None
         self.videos = VideoListWidget(project, self)
         self.player = PlayerWidget(self)
@@ -23,6 +27,12 @@ class VideoWorkspace(QWidget):
         self.side_panel.addWidget(self.videos)
         self.recipe_panel = RecipePanel(project, self)
         self.side_panel.addWidget(self.recipe_panel)
+        if demo and library is not None:
+            from fintrack.ui.demo_panel import DemoPanel
+
+            self.demo_panel = DemoPanel(self, library, device)
+            self.sourceChanged.connect(self.demo_panel.clear)
+            self.side_panel.addWidget(self.demo_panel)
 
         layout = QHBoxLayout(self)
         layout.addLayout(self.side_panel)
@@ -81,6 +91,10 @@ class VideoWorkspace(QWidget):
         self.videos.warning_label.setVisible(True)
 
     def _on_video_selected(self, video_id: str | None) -> None:
+        self._open_selected(video_id)
+        self.sourceChanged.emit()
+
+    def _open_selected(self, video_id: str | None) -> None:
         self.player.set_video(None)
         self._close_source()
         self.recipe_panel.set_video(video_id if video_id is not None and self._known(video_id) else None)
@@ -102,7 +116,9 @@ class VideoWorkspace(QWidget):
         self._source = source
 
     def shutdown(self) -> None:
-        """Clear the player and close the open source (idempotent)."""
+        """Clear the player, close the open source and drop the demo panel's predictors (idempotent)."""
+        if self.demo_panel is not None:
+            self.demo_panel.release()
         self.player.set_video(None)
         self._close_source()
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 from fintrack.core.annotate import AnnotationSettings, VideoResult, annotate_videos
 from fintrack.core.autoadjust import auto_adjust
 from fintrack.core.autoselect import auto_select
-from fintrack.core.demo import DEMO_WINDOW, demo_run
+from fintrack.core.demo import DEMO_WINDOW, demo_frames, demo_run
 from fintrack.core.device import DeviceInfo, select_device
 from fintrack.core.errors import (
     FintrackError,
@@ -22,7 +22,7 @@ from fintrack.core.errors import (
 from fintrack.core.filters import FilterResult, FilterSettings, apply_filters
 from fintrack.core.finetune import FineTuneResult, FineTuneSettings, fine_tune
 from fintrack.core.jobs import JobRunner, JobStatus
-from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, TAIL_KEYPOINTS
+from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, SKELETON, TAIL_KEYPOINTS
 from fintrack.core.labels import check_labels, read_collected_data, write_collected_data
 from fintrack.core.models import (
     BASE_MODEL_NAME,
@@ -36,7 +36,13 @@ from fintrack.core.models import (
 from fintrack.core.predictor import Predictor
 from fintrack.core.project import PROJECT_FILE, PROJECT_SCHEMA_VERSION, Project, VideoEntry
 from fintrack.core.recipe import AdjustmentRecipe, apply_recipe, compute_background, crop_offset
-from fintrack.core.tailchain import tail_chain_search
+from fintrack.core.tailchain import (
+    MIN_RADIUS_CELLS,
+    SEGMENT_PER_HEAD,
+    TAIL1_RADIUS_FACTOR,
+    global_decode,
+    tail_chain_search,
+)
 from fintrack.core.types import (
     CancelToken,
     ModelInfo,
@@ -52,7 +58,7 @@ from fintrack.core.video import VIDEO_EXTENSIONS, VideoSource, open_video
 
 __all__ = [
     # shared types
-    "KEYPOINTS", "TAIL_KEYPOINTS", "KEYPOINT_COLORS", "Pose", "PoseTrack", "AdjustmentRecipe", "ModelInfo",
+    "KEYPOINTS", "TAIL_KEYPOINTS", "KEYPOINT_COLORS", "SKELETON", "Pose", "PoseTrack", "AdjustmentRecipe", "ModelInfo",
     "QCFlag", "ScoreMaps", "Prediction", "CancelToken", "Progress", "ProgressCallback", "PROJECT_SCHEMA_VERSION",
     "FintrackError", "ProjectError", "VideoError", "ModelError", "ReadOnlyModelError", "JobBusyError",
     # video source
@@ -67,9 +73,10 @@ __all__ = [
     "default_library_path", "ModelLibrary", "MODEL_MANIFEST", "MODEL_FORMAT_VERSION", "BASE_MODEL_NAME",
     "write_model_package", "read_model_info", "DeviceInfo", "select_device", "Predictor",
     # tail-chain search, filters
-    "tail_chain_search", "FilterSettings", "FilterResult", "apply_filters",
+    "tail_chain_search", "global_decode", "SEGMENT_PER_HEAD", "TAIL1_RADIUS_FACTOR", "MIN_RADIUS_CELLS",
+    "FilterSettings", "FilterResult", "apply_filters",
     # demo run, auto-adjust, auto-select
-    "DEMO_WINDOW", "demo_run", "auto_adjust", "auto_select",
+    "DEMO_WINDOW", "demo_frames", "demo_run", "auto_adjust", "auto_select",
     # jobs, annotation run
     "AnnotationSettings", "VideoResult", "annotate_videos", "JobStatus", "JobRunner",
     # fine-tuning
