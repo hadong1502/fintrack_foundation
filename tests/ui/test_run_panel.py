@@ -222,7 +222,7 @@ def test_cancelled_run_recorded_with_finished_videos(qtbot, tmp_path):
         qtbot.waitUntil(lambda: window.jobs.status is JobStatus.CANCELLED, timeout=WAIT)
         qtbot.waitUntil(lambda: panel.results_list.count() == 2, timeout=WAIT)
         rows = [panel.results_list.item(i).text() for i in range(2)]
-        assert "v0.avi: ok" == rows[0] and "failed" in rows[1]
+        assert "v0.avi: ok" == rows[0] and rows[1] == "v1.avi: cancelled"
         record = project.run_history()[-1]
         assert record["status"] == "cancelled" and record["error"] is None
         assert [r["ok"] for r in record["results"]] == [True, False]
