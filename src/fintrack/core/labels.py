@@ -20,7 +20,7 @@ TAIL_SPACING_RANGE = (0.5, 2.0)  # tail1..tail9 segment / median segment outside
 
 _EYE_LEFT, _EYE_RIGHT, _BLADDER = 0, 1, 2
 _TAIL = list(range(3, 12))  # tail1..tail9
-_H5_KEY = "keypoints"  # DeepLabCut's key
+_H5_KEY = "df_with_missing"  # DeepLabCut's key for CollectedData
 
 
 def eye_sides_swapped(pose: Pose) -> bool | None:
@@ -54,6 +54,8 @@ def read_collected_data(path: str | os.PathLike) -> dict[str, Pose]:
     else:
         with pd.HDFStore(path, mode="r") as store:
             keys = store.keys()
+            if not keys:
+                return {}
             df = store.get(_H5_KEY if f"/{_H5_KEY}" in keys else keys[0])  # other tools use other keys
     names = [str(i[-1]) if isinstance(i, tuple) else str(i).replace("\\", "/").split("/")[-1] for i in df.index]
     out: dict[str, Pose] = {}
@@ -77,6 +79,8 @@ def _csv_has_three_index_levels(path: Path) -> bool:
 
 def write_collected_data(path: str | os.PathLike, poses: Mapping[str, Pose], scorer: str = "fintrack") -> None:
     """Writes .h5 and .csv side by side, DeepLabCut single-animal CollectedData format, KEYPOINTS order."""
+    if not poses:
+        raise ValueError("Cannot write CollectedData without any image")
     path = Path(path)
     columns = pd.MultiIndex.from_product(
         [[scorer], KEYPOINTS, ["x", "y"]], names=["scorer", "bodyparts", "coords"]
@@ -85,8 +89,16 @@ def write_collected_data(path: str | os.PathLike, poses: Mapping[str, Pose], sco
     data = np.array([np.asarray(p.xy, dtype=float).reshape(-1) for p in poses.values()]).reshape(len(poses), -1)
     df = pd.DataFrame(data, index=index, columns=columns)
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_hdf(path, key=_H5_KEY, mode="w")
-    df.to_csv(path.with_suffix(".csv"))
+    csv = path.with_suffix(".csv")
+    tmp_h5, tmp_csv = (path.with_name(f".{f.name}.tmp") for f in (path, csv))
+    try:
+        df.to_hdf(tmp_h5, key=_H5_KEY, mode="w")
+        df.to_csv(tmp_csv)
+        os.replace(tmp_h5, path)
+        os.replace(tmp_csv, csv)
+    finally:
+        tmp_h5.unlink(missing_ok=True)
+        tmp_csv.unlink(missing_ok=True)
 
 
 def check_labels(poses: Mapping[str, Pose], frame_size: tuple[int, int]) -> dict[str, list[QCFlag]]:

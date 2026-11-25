@@ -314,7 +314,7 @@ class Project:
         return {frame_from_image_name(name): pose for name, pose in read_collected_data(file).items()}
 
     def save_labels(self, video_id: str, labels: Mapping[int, Pose]) -> None:
-        """Replaces the video's label set: CollectedData for all frames, an adjusted full-frame PNG per labeled frame."""
+        """Replaces the video's label set: an adjusted full-frame PNG per labeled frame (current recipe), then CollectedData."""
         import shutil
         from dataclasses import replace
 
@@ -331,22 +331,19 @@ class Project:
         frames = sorted(int(f) for f in labels)
         folder.mkdir(parents=True, exist_ok=True)
         poses = {image_name(f): labels[f] for f in frames}
+        recipe = replace(self.recipe(video_id), crop=None)  # full frame: labels are in original pixels
+        background = self.background(video_id) if recipe.motion_view else None
+        with self.open_video(video_id) as video:
+            for f in frames:
+                image = apply_recipe(video.frame(f), recipe, background)
+                ok, buf = cv2.imencode(".png", image)  # imencode + tofile: cv2.imwrite fails on non-ASCII paths
+                if not ok:
+                    raise OSError(f"Cannot encode label image for frame {f}")
+                buf.tofile(str(self.label_image_path(video_id, f)))
         write_collected_data(folder / f"{COLLECTED_DATA}.h5", poses)
-        wanted = set(poses)
         for png in folder.glob("img*.png"):
-            if png.name not in wanted:
+            if png.name not in poses:
                 png.unlink()
-        missing = [f for f in frames if not self.label_image_path(video_id, f).exists()]
-        if missing:
-            recipe = replace(self.recipe(video_id), crop=None)
-            background = self.background(video_id) if recipe.motion_view else None
-            with self.open_video(video_id) as video:
-                for f in missing:
-                    image = apply_recipe(video.frame(f), recipe, background)
-                    ok, buf = cv2.imencode(".png", image)  # imencode + tofile: cv2.imwrite fails on non-ASCII paths
-                    if not ok:
-                        raise OSError(f"Cannot encode label image for frame {f}")
-                    buf.tofile(str(self.label_image_path(video_id, f)))
 
     def label_image_path(self, video_id: str, frame: int) -> Path:
         """<project>/labels/<video_id>/img000123.png (the file need not exist)."""

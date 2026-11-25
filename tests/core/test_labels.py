@@ -100,7 +100,7 @@ def test_invisible_point_reads_nan_from_csv(tmp_path):
 def test_layout_matches_deeplabcut(tmp_path):
     h5 = _h5(tmp_path)
     write_collected_data(h5, _two_poses())
-    df = pd.read_hdf(h5, "keypoints")
+    df = pd.read_hdf(h5, "df_with_missing")
     assert list(df.columns.names) == ["scorer", "bodyparts", "coords"]
     assert list(df.columns.get_level_values("coords").unique()) == ["x", "y"]
     assert df.index.nlevels == 3
