@@ -9,7 +9,7 @@ from __future__ import annotations
 from fintrack.core.annotate import AnnotationSettings, VideoResult, annotate_videos
 from fintrack.core.autoadjust import auto_adjust
 from fintrack.core.autoselect import auto_select
-from fintrack.core.demo import DEMO_WINDOW, demo_frames, demo_run
+from fintrack.core.demo import DEMO_WINDOW, demo_frames, demo_result, demo_run
 from fintrack.core.device import DeviceInfo, select_device
 from fintrack.core.errors import (
     FintrackError,
@@ -19,7 +19,14 @@ from fintrack.core.errors import (
     ReadOnlyModelError,
     VideoError,
 )
-from fintrack.core.filters import FilterResult, FilterSettings, apply_filters
+from fintrack.core.filters import (
+    DEFAULT_FILTERS,
+    DEFAULT_MAX_SPEED,
+    SPEED_REANCHOR,
+    FilterResult,
+    FilterSettings,
+    apply_filters,
+)
 from fintrack.core.finetune import FineTuneResult, FineTuneSettings, fine_tune
 from fintrack.core.jobs import JobRunner, JobStatus
 from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, SKELETON, TAIL_KEYPOINTS
@@ -75,8 +82,9 @@ __all__ = [
     # tail-chain search, filters
     "tail_chain_search", "global_decode", "SEGMENT_PER_HEAD", "TAIL1_RADIUS_FACTOR", "MIN_RADIUS_CELLS",
     "FilterSettings", "FilterResult", "apply_filters",
+    "DEFAULT_FILTERS", "DEFAULT_MAX_SPEED", "SPEED_REANCHOR",
     # demo run, auto-adjust, auto-select
-    "DEMO_WINDOW", "demo_frames", "demo_run", "auto_adjust", "auto_select",
+    "DEMO_WINDOW", "demo_frames", "demo_run", "demo_result", "auto_adjust", "auto_select",
     # jobs, annotation run
     "AnnotationSettings", "VideoResult", "annotate_videos", "JobStatus", "JobRunner",
     # fine-tuning

@@ -16,7 +16,8 @@ from fintrack.core import (
     VideoError,
     auto_adjust,
     crop_offset,
-    demo_run,
+    demo_frames,
+    demo_result,
 )
 from fintrack.ui.pose_overlay import PoseOverlay
 
@@ -77,6 +78,11 @@ class DemoPanel(QWidget):
         workspace.videos.currentVideoChanged.connect(self.clear)
         workspace.recipe_panel.recipeChanged.connect(self.clear)
         self.refresh_models()
+
+    def set_filters(self, tail_chain: bool, filters: FilterSettings | None) -> None:
+        self.tail_chain = tail_chain
+        self.filters = filters
+        self.clear()
 
     def refresh_models(self) -> None:
         """Reload the model names, keeping the selection when it still exists (else the default)."""
@@ -147,6 +153,7 @@ class DemoPanel(QWidget):
         try:
             self._run(name)
         finally:
+            QApplication.processEvents()  # clicks queued while the UI was frozen are dropped: the button is disabled
             text = self.status_label.text()
             self._busy = False
             self._update_state()
@@ -168,7 +175,11 @@ class DemoPanel(QWidget):
         frame = ws.player.current_frame
         try:
             background = ws.project.background(video_id) if recipe.motion_view else None
-            pose = demo_run(
+            filters = self.filters
+            n = len(demo_frames(frame, source.n_frames)) if filters is not None and filters.max_speed is not None else 1
+            self.status_label.setText(f"Running demo on {n} frame{'s' if n != 1 else ''}…")
+            QApplication.processEvents()
+            pose, flags = demo_result(
                 source, frame, recipe, predictor,
                 filters=self.filters, tail_chain=self.tail_chain, background=background,
             )
@@ -178,10 +189,16 @@ class DemoPanel(QWidget):
         except Exception as exc:
             self.status_label.setText(f"Demo failed: {exc}")
             return
-        self.overlay.show(pose, origin=crop_offset(recipe))
+        self.overlay.show(pose, origin=crop_offset(recipe), flagged=flags)
         like = pose.likelihood
-        mean = float(np.mean(like)) if like is not None and len(like) else float("nan")
-        self.status_label.setText(f"Demo: frame {frame}, mean likelihood {mean:.2f}")
+        valid = np.asarray(like, dtype=float) if like is not None else np.array([])
+        valid = valid[~np.isnan(valid)]
+        mean_text = f"{float(np.mean(valid)):.2f}" if len(valid) else "n/a"
+        n_flagged = int(np.count_nonzero(flags))
+        text = f"Demo: frame {frame}, mean likelihood {mean_text}"
+        if n_flagged > 0:
+            text += f", {n_flagged} flagged"
+        self.status_label.setText(text)
 
     def run_auto(self) -> None:
         """Auto-adjust the current video with the selected model and preview the result for accept or cancel."""

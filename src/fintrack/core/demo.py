@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from fintrack.core.filters import apply_filters
+from fintrack.core.keypoints import KEYPOINTS
 from fintrack.core.recipe import apply_recipe, crop_offset
 from fintrack.core.tailchain import tail_chain_search
 from fintrack.core.types import Pose, PoseTrack
@@ -43,6 +44,37 @@ def _predict_poses(
     return [p.pose for p in predictions]
 
 
+def demo_result(
+    video: VideoSource,
+    frame_index: int,
+    recipe: AdjustmentRecipe,
+    predictor: Predictor,
+    filters: FilterSettings | None = None,
+    tail_chain: bool = True,
+    background: np.ndarray | None = None,
+) -> tuple[Pose, np.ndarray]:
+    """(pose, flags (12,) bool) for frame_index; demo_run(...) == demo_result(...)[0]."""
+    n_points = len(KEYPOINTS)
+    if filters is None:
+        pose = _predict_poses(video, [frame_index], recipe, predictor, tail_chain, background)[0]
+        return pose, np.zeros(n_points, dtype=bool)
+
+    if filters.max_speed is None:
+        frames = [frame_index]  # no time filter: the frame alone decides
+    else:
+        frames = list(demo_frames(frame_index, video.n_frames))
+    poses = _predict_poses(video, frames, recipe, predictor, tail_chain, background)
+    track = PoseTrack(
+        frames=np.asarray(frames, dtype=int),
+        xy=np.stack([p.xy for p in poses]),
+        likelihood=np.stack([p.likelihood for p in poses]),
+    )
+    result = apply_filters(track, filters)
+    k = frames.index(frame_index)
+    pose = Pose(xy=result.track.xy[k], likelihood=result.track.likelihood[k])
+    return pose, np.asarray(result.flags[k], dtype=bool)
+
+
 def demo_run(
     video: VideoSource,
     frame_index: int,
@@ -53,18 +85,4 @@ def demo_run(
     background: np.ndarray | None = None,
 ) -> Pose:
     """Pose for frame_index only; time filters use frames within +-DEMO_WINDOW; writes nothing to disk."""
-    if filters is None:
-        return _predict_poses(video, [frame_index], recipe, predictor, tail_chain, background)[0]
-
-    # Filters path (exercised by ticket #7's tests): predict the whole window in one batch, filter the track,
-    # and return frame_index's pose from the filtered track.
-    frames = list(demo_frames(frame_index, video.n_frames))
-    poses = _predict_poses(video, frames, recipe, predictor, tail_chain, background)
-    track = PoseTrack(
-        frames=np.asarray(frames, dtype=int),
-        xy=np.stack([p.xy for p in poses]),
-        likelihood=np.stack([p.likelihood for p in poses]),
-    )
-    filtered = apply_filters(track, filters).track
-    k = frames.index(frame_index)
-    return Pose(xy=filtered.xy[k], likelihood=filtered.likelihood[k])
+    return demo_result(video, frame_index, recipe, predictor, filters, tail_chain, background)[0]

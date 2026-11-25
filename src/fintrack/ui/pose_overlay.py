@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPen
 from PySide6.QtWidgets import QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsScene
@@ -18,7 +19,7 @@ class PoseOverlay:
         self._scene = scene
         self.items: list[QGraphicsItem] = []
 
-    def show(self, pose: Pose, origin: tuple[float, float] = (0.0, 0.0)) -> None:
+    def show(self, pose: Pose, origin: tuple[float, float] = (0.0, 0.0), flagged: np.ndarray | None = None) -> None:
         self.clear()
         visible = pose.visible
         points = {
@@ -26,6 +27,7 @@ class PoseOverlay:
             for i, name in enumerate(KEYPOINTS)
             if visible[i]
         }
+        flagged_names = {name for i, name in enumerate(KEYPOINTS) if flagged is not None and bool(flagged[i])}
         for a, b in SKELETON:
             if a in points and b in points:
                 pen = QPen(QColor(255, 255, 255, 160))
@@ -38,8 +40,16 @@ class PoseOverlay:
             dot = QGraphicsEllipseItem(-DOT_RADIUS, -DOT_RADIUS, 2 * DOT_RADIUS, 2 * DOT_RADIUS)
             dot.setPos(x, y)
             dot.setBrush(QBrush(QColor(*KEYPOINT_COLORS[name])))
-            dot.setPen(QPen(Qt.PenStyle.NoPen))
+            if name in flagged_names:
+                outline = QPen(QColor(255, 255, 255))
+                outline.setWidth(2)
+                outline.setStyle(Qt.PenStyle.DashLine)
+                outline.setCosmetic(True)
+                dot.setPen(outline)
+            else:
+                dot.setPen(QPen(Qt.PenStyle.NoPen))
             dot.setData(Qt.ItemDataRole.UserRole, name)
+            dot.setData(Qt.ItemDataRole.UserRole + 1, name in flagged_names)
             dot.setZValue(11)
             self._add(dot)
 

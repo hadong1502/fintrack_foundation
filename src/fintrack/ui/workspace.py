@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from fintrack.core import Project, VideoError, VideoSource, apply_recipe
 from fintrack.ui.player import PlayerWidget
@@ -22,6 +22,7 @@ class VideoWorkspace(QWidget):
         self.project = project
         self.selection_panel = None  # a FrameSelectionPanel when selection=True (ticket #9)
         self.demo_panel = None  # a DemoPanel when demo=True and a library is given (ticket #6)
+        self.filter_panel = None  # a FilterPanel exactly when demo_panel is not None (ticket #7)
         self._source: VideoSource | None = None
         self.videos = VideoListWidget(project, self)
         self.player = PlayerWidget(self)
@@ -31,9 +32,15 @@ class VideoWorkspace(QWidget):
         self.side_panel.addWidget(self.recipe_panel)
         if demo and library is not None:
             from fintrack.ui.demo_panel import DemoPanel
+            from fintrack.ui.filter_panel import FilterPanel
 
             self.demo_panel = DemoPanel(self, library, device)
+            self.filter_panel = FilterPanel(project, self)
+            initial = project.annotation_settings()
+            self.demo_panel.set_filters(initial.tail_chain, initial.filters)
+            self.filter_panel.settingsChanged.connect(lambda s: self.demo_panel.set_filters(s.tail_chain, s.filters))
             self.sourceChanged.connect(self.demo_panel.clear)
+            self.side_panel.addWidget(self.filter_panel)
             self.side_panel.addWidget(self.demo_panel)
 
         if selection:
@@ -43,7 +50,15 @@ class VideoWorkspace(QWidget):
             self.side_panel.addWidget(self.selection_panel)
 
         layout = QHBoxLayout(self)
-        layout.addLayout(self.side_panel)
+        side = QWidget()
+        side.setLayout(self.side_panel)
+        scroll = QScrollArea(self)
+        scroll.setWidget(side)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.side_scroll = scroll
+        layout.addWidget(scroll)
         layout.addWidget(self.player, 1)
 
         self.videos.currentVideoChanged.connect(self._on_video_selected)
