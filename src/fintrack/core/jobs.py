@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import atexit
 import multiprocessing
+import os
 import pickle
 import queue as _queue
 import time
+import threading
 import traceback
+import weakref
 from enum import Enum
 from typing import Any, Callable
 
@@ -14,6 +18,11 @@ from fintrack.core.errors import JobBusyError
 from fintrack.core.types import CancelToken, Progress
 
 _PROGRESS_INTERVAL = 0.1  # seconds between progress messages
+_WATCHDOG_POLL = 1.0  # child: seconds between parent-alive checks
+_WATCHDOG_GRACE = 10.0  # child: seconds between asking to cancel and exiting when the parent died
+_EXIT_GRACE = 30.0  # parent: seconds a finished job's process gets to exit (CUDA teardown can be slow)
+
+_RUNNERS: "weakref.WeakSet[JobRunner]" = weakref.WeakSet()
 
 
 class JobStatus(str, Enum):
@@ -72,8 +81,21 @@ def _send_outcome(q, kind: str, payload: Any) -> None:
     q.put(("outcome", kind, blob))
 
 
+def _watch_parent(cancel_event) -> None:
+    """Child-side watchdog: when the parent dies, ask the job to cancel, then exit after a grace period."""
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+    while parent.is_alive():
+        time.sleep(_WATCHDOG_POLL)
+    cancel_event.set()
+    time.sleep(_WATCHDOG_GRACE)
+    os._exit(1)
+
+
 def _run_job(q, cancel_event, fn, args, kwargs) -> None:
     """Module-level (spawn-safe) entry point of the job process."""
+    threading.Thread(target=_watch_parent, args=(cancel_event,), daemon=True).start()
     progress = _ProgressReporter(q)
     cancel = _EventCancelToken(cancel_event)
     try:
@@ -105,6 +127,7 @@ class JobRunner:
         self._proc = None
         self._queue = None
         self._cancel_event = None
+        _RUNNERS.add(self)
 
     def submit(self, name: str, fn: Callable[..., Any], *args, **kwargs) -> None:
         """JobBusyError if a job is running."""
@@ -118,7 +141,7 @@ class JobRunner:
         self._queue = self._ctx.Queue()
         self._cancel_event = self._ctx.Event()
         self._proc = self._ctx.Process(
-            target=_run_job, args=(self._queue, self._cancel_event, fn, args, kwargs), daemon=True
+            target=_run_job, args=(self._queue, self._cancel_event, fn, args, kwargs), daemon=False
         )
         self._status = JobStatus.RUNNING
         try:
@@ -142,7 +165,10 @@ class JobRunner:
                 self._progress = msg[1]
             else:
                 _, kind, blob = msg
-                payload = pickle.loads(blob)
+                try:
+                    payload = pickle.loads(blob)
+                except Exception as err:  # noqa: BLE001
+                    kind, payload = "failed", RuntimeError(f"job outcome could not be unpickled: {err!r}")
                 if kind == "failed":
                     self._error = payload
                     self._status = JobStatus.FAILED
@@ -167,7 +193,7 @@ class JobRunner:
         proc, q = self._proc, self._queue
         if proc is None:
             return
-        proc.join(5 if block else 0)
+        proc.join(_EXIT_GRACE if block else 0)
         if proc.is_alive():
             if not block:
                 return  # try again on the next poll
@@ -201,6 +227,19 @@ class JobRunner:
         if self._poll() is JobStatus.RUNNING and self._cancel_event is not None:
             self._cancel_event.set()
 
+    def shutdown(self, timeout: float = 10.0) -> None:
+        """Ask a running job to cancel, wait up to `timeout`, then terminate it. No-op when idle."""
+        if self._poll() is not JobStatus.RUNNING:
+            return
+        proc = self._proc
+        self._cancel_event.set()
+        proc.join(timeout)
+        if proc.is_alive():
+            proc.terminate()
+            proc.join()
+        self._poll()
+        self._reap(block=True)
+
     def result(self) -> Any:
         """The job's return value after DONE (or CANCELLED); re-raises its error on FAILED."""
         status = self._poll()
@@ -221,3 +260,12 @@ class JobRunner:
         if self._status is not JobStatus.RUNNING:
             self._reap(block=True)
         return self._status
+
+
+@atexit.register
+def _shutdown_all() -> None:
+    for runner in list(_RUNNERS):
+        try:
+            runner.shutdown()
+        except Exception:  # noqa: BLE001
+            pass

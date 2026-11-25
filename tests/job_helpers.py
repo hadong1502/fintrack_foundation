@@ -30,3 +30,49 @@ def slow_count(progress, cancel, n, delay):
 
 def boom(progress, cancel):
     raise ValueError("boom")
+
+
+def _noop():
+    return 41
+
+
+def spawn_child(progress, cancel):
+    """Start a spawn child process from inside the job, wait for it, return its exit code."""
+    import multiprocessing
+
+    proc = multiprocessing.get_context("spawn").Process(target=_noop)
+    proc.start()
+    proc.join(60)
+    return proc.exitcode
+
+
+class Unpicklable(Exception):
+    def __init__(self, payload):
+        super().__init__("unpicklable failure")
+        self.payload = payload  # a lambda: cannot be pickled
+
+
+def raise_unpicklable(progress, cancel):
+    raise Unpicklable(lambda: 1)
+
+
+def return_unpicklable(progress, cancel):
+    return lambda: 1
+
+
+def exit_hard(progress, cancel):
+    os._exit(7)
+
+
+def ignore_cancel_sleep(progress, cancel):
+    time.sleep(60)
+
+
+def heartbeat(progress, cancel, hb_path, pid_path):
+    """Ignore cancel; write the pid once and a heartbeat every 0.2 s for up to 120 s."""
+    with open(pid_path, "w") as f:
+        f.write(str(os.getpid()))
+    for _ in range(600):
+        with open(hb_path, "w") as f:
+            f.write(str(time.time()))
+        time.sleep(0.2)
