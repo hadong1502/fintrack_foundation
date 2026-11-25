@@ -127,3 +127,24 @@ def test_returns_pose_with_12_keypoints():
 def test_returns_likelihood_for_12_keypoints():
     pose = tail_chain_search(make(truth_maps()))
     assert pose.likelihood.shape == (12,)
+
+
+def test_nan_heatmap_cell_is_not_chosen_over_valid_peak():
+    hm = truth_maps()
+    hm[0, 10, 8] = np.nan  # the eye_left peak cell is corrupt
+    for decode in (global_decode, tail_chain_search):
+        pose = decode(make(hm))
+        assert np.isfinite(pose.likelihood).all() and np.isfinite(pose.xy).all()
+        assert pose.likelihood[0] == pytest.approx(truth_maps()[0, 10, 9])
+        # one of the peak's valid neighbours (all equal), not the corrupt cell and not (0, 0)
+        assert np.linalg.norm(pose.xy[0] - [8 * STRIDE + STRIDE / 2, 10 * STRIDE + STRIDE / 2]) == pytest.approx(STRIDE)
+
+
+def test_nan_locref_at_chosen_cell_keeps_cell_centre_plus_offset():
+    hm = truth_maps()
+    loc = np.zeros(hm.shape + (2,))
+    loc[0, 10, 8] = np.nan
+    for decode in (global_decode, tail_chain_search):
+        pose = decode(make(hm, loc, offset=(3.0, 5.0)))
+        assert np.isfinite(pose.xy).all()
+        np.testing.assert_allclose(pose.xy[0], [8 * STRIDE + STRIDE / 2 + 3.0, 10 * STRIDE + STRIDE / 2 + 5.0])

@@ -63,13 +63,27 @@ class Predictor:
         else:
             self._stride = float(net.backbone.stride) / float(net.heads[_HEAD].stride)
 
+    def _check_identity(self, context: dict) -> None:
+        """DLC's preprocessor reports its resize/pad/shift as context["offsets"] and ["scales"]; we cannot undo them."""
+        offsets = np.asarray(context.get("offsets", (0, 0)), dtype=float)
+        scales = np.asarray(context.get("scales", (1, 1)), dtype=float)
+        if not (np.allclose(offsets, 0) and np.allclose(scales, 1)):
+            raise ModelError(
+                f"Model {self.model.name} preprocesses images with a resize, pad or offset "
+                f"(offsets {offsets.tolist()}, scales {scales.tolist()}); fintrack cannot map its output back"
+            )
+
     def predict(
         self,
         frames: Sequence[np.ndarray],
         return_scoremaps: bool = False,
         offset: tuple[float, float] = (0.0, 0.0),
     ) -> list[Prediction]:
-        """Poses for frames already adjusted (and cropped); offset = crop origin, added to every coordinate."""
+        """Poses for frames already adjusted (and cropped); offset = crop origin, added to every coordinate.
+
+        One offset applies to every frame in the call, so frames with different crops need separate calls.
+        Raises ModelError if the model's preprocessing would resize, pad or shift the image.
+        """
         import torch
 
         for f in frames:
@@ -82,7 +96,8 @@ class Predictor:
         tensors = []
         for f in frames:
             rgb = np.stack([f, f, f], axis=-1)
-            t, _ = self._preprocessor(rgb, {})
+            t, context = self._preprocessor(rgb, {})
+            self._check_identity(context)
             tensors.append(t)
 
         # group indices of equal-shaped inputs, keeping order within a group

@@ -37,3 +37,16 @@ def test_rejects_color_frames(base_info):
 @pytest.mark.model
 def test_empty_frame_list_returns_empty(base_info):
     assert Predictor(base_info, "cpu").predict([]) == []
+
+
+def test_non_identity_preprocessing_raises_model_error():
+    from types import SimpleNamespace
+
+    from fintrack.core import ModelError, Predictor
+
+    p = object.__new__(Predictor)
+    p.batch_size = 1
+    p.model = SimpleNamespace(name="m")
+    p._preprocessor = lambda img, ctx: (img, {"offsets": (0, 0), "scales": (2.0, 2.0)})
+    with pytest.raises(ModelError, match="preprocess"):
+        p.predict([np.zeros((16, 16), np.uint8)])

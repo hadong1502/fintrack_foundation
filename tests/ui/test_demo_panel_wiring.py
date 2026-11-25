@@ -113,3 +113,32 @@ def test_button_disabled_while_model_loads(qtbot, tmp_path):
     panel.demo_button.click()
     assert seen == [False]
     assert panel.demo_button.isEnabled()
+
+
+def test_shutdown_releases_cached_predictors(qtbot, tmp_path):
+    project, ids = _project(tmp_path, n=1)
+    workspace = VideoWorkspace(project, library=_library(tmp_path, "m1"), demo=True)
+    qtbot.addWidget(workspace)
+    panel = workspace.demo_panel
+    panel._factory = lambda i, d: FakePredictor()
+    workspace.videos.set_current(ids[0])
+    panel.demo_button.click()
+    assert panel._predictors
+    workspace.shutdown()
+    assert not panel._predictors
+
+
+def test_status_not_stuck_on_loading_after_bail_out(qtbot, tmp_path):
+    project, ids = _project(tmp_path, n=1)
+    workspace = VideoWorkspace(project, library=_library(tmp_path, "m1", "m2"), demo=True)
+    qtbot.addWidget(workspace)
+    panel = workspace.demo_panel
+    workspace.videos.set_current(ids[0])
+
+    def factory(info, device):
+        panel.model_box.setCurrentIndex(1)  # the model changes during the load
+        return FakePredictor()
+
+    panel._factory = factory
+    panel.demo_button.click()
+    assert "Loading" not in panel.status_label.text()

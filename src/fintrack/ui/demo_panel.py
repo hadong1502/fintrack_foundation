@@ -19,6 +19,7 @@ from fintrack.core import (
 )
 from fintrack.ui.pose_overlay import PoseOverlay
 
+LOADING_MSG = "Loading model…"
 NO_MODEL_MSG = "No model available: import or select one in the Models tab."
 
 
@@ -98,6 +99,10 @@ class DemoPanel(QWidget):
         if not self._busy:
             self.status_label.setText(message)
 
+    def release(self) -> None:
+        """Drop the cached predictors (called when the workspace shuts down)."""
+        self._predictors.clear()
+
     def clear(self, *_args) -> None:
         self.overlay.clear()
         self._update_state()
@@ -106,7 +111,7 @@ class DemoPanel(QWidget):
         device = None if self.device is None else self.device.device
         key = (name, device)
         if key not in self._predictors:
-            self.status_label.setText("Loading model…")
+            self.status_label.setText(LOADING_MSG)
             QApplication.processEvents()
             self._predictors[key] = self._factory(self.library.get(name), device)
         return self._predictors[key]
@@ -125,10 +130,11 @@ class DemoPanel(QWidget):
         try:
             self._run(name)
         finally:
+            text = self.status_label.text()
             self._busy = False
-            self.demo_button.setEnabled(
-                self.model_box.count() > 0 and self.workspace.current_source() is not None
-            )
+            self._update_state()
+            if text != LOADING_MSG:  # keep results and errors; only a stale "Loading model…" is recomputed
+                self.status_label.setText(text)
 
     def _run(self, name: str) -> None:
         ws = self.workspace

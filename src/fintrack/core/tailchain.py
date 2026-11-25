@@ -11,6 +11,15 @@ TAIL1_RADIUS_FACTOR: float = 2.0  # swim bladder -> tail1 search radius multipli
 MIN_RADIUS_CELLS: float = 2.0  # smallest search radius, in heatmap cells
 
 
+def _clean(scoremaps: ScoreMaps) -> ScoreMaps:
+    """Copy with NaN heatmap cells and NaN locref entries set to 0, so corrupt values never win or poison a position."""
+    locref = scoremaps.locref
+    if locref is not None:
+        locref = np.nan_to_num(np.asarray(locref, dtype=float), nan=0.0)
+    hm = np.nan_to_num(np.asarray(scoremaps.heatmaps, dtype=float), nan=0.0)
+    return ScoreMaps(heatmaps=hm, stride=scoremaps.stride, locref=locref, offset=scoremaps.offset)
+
+
 def _positions(scoremaps: ScoreMaps) -> np.ndarray:
     """Refined pixel position of every cell, before the crop offset: (12, h, w, 2) as (x, y)."""
     hm = np.asarray(scoremaps.heatmaps)
@@ -31,6 +40,7 @@ def _finish(scoremaps: ScoreMaps, xy: np.ndarray, likelihood: np.ndarray) -> Pos
 
 def global_decode(scoremaps: ScoreMaps) -> Pose:
     """Place each keypoint at the argmax of its own score map."""
+    scoremaps = _clean(scoremaps)
     hm = np.asarray(scoremaps.heatmaps, dtype=float)
     pos = _positions(scoremaps)
     n = hm.shape[0]
@@ -42,6 +52,7 @@ def global_decode(scoremaps: ScoreMaps) -> Pose:
 
 def tail_chain_search(scoremaps: ScoreMaps, radius_segments: float = 1.75) -> Pose:
     """Eyes and swim bladder at their global best; each tail point is the best score within a radius of the previous."""
+    scoremaps = _clean(scoremaps)
     hm = np.asarray(scoremaps.heatmaps, dtype=float)
     pos = _positions(scoremaps)
     n = hm.shape[0]

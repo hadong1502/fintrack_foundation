@@ -116,7 +116,9 @@ class VideoWorkspace(QWidget):
         self._source = source
 
     def shutdown(self) -> None:
-        """Clear the player and close the open source (idempotent)."""
+        """Clear the player, close the open source and drop the demo panel's predictors (idempotent)."""
+        if self.demo_panel is not None:
+            self.demo_panel.release()
         self.player.set_video(None)
         self._close_source()
 
