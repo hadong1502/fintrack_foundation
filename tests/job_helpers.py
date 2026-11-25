@@ -104,3 +104,25 @@ class FailsToUnpickle:
 
 def return_fails_to_unpickle(progress, cancel):
     return FailsToUnpickle()
+
+
+def fake_annotate(progress, cancel, videos, model, output_dir, settings, device=None, delay=0.2):
+    """Stand-in for run_annotation: per video write `<stem>_fintrack.csv` (one line), report progress like
+    annotate_videos, sleep `delay`, honour cancel (the cancelled video is reported failed and the run stops)."""
+    from pathlib import Path
+
+    from fintrack.core.annotate import VideoResult
+
+    n = len(videos)
+    results = []
+    for i, (path, _recipe) in enumerate(videos):
+        time.sleep(delay)
+        if cancel.cancelled:
+            results.append(VideoResult(Path(path), False, error="cancelled"))
+            break
+        progress(Progress((i + 0.5) / n, f"Video {i + 1}/{n} {Path(path).name}"))
+        out = Path(output_dir) / f"{Path(path).stem}_fintrack.csv"
+        out.write_text("frame,x,y\n")
+        results.append(VideoResult(Path(path), True, (out,)))
+        progress(Progress((i + 1) / n, f"Video {i + 1}/{n} {Path(path).name}: done"))
+    return results

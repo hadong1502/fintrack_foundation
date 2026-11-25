@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 
+from fintrack.core.jobs import JobRunner
+
 if TYPE_CHECKING:
     from fintrack.core import DeviceInfo, ModelLibrary, Project
     from fintrack.ui.workspace import VideoWorkspace
@@ -42,6 +44,7 @@ class MainWindow(QMainWindow):
         self.library = library
         self.device = device
         self.models_tab = None
+        self.jobs = JobRunner()  # one background job at a time per window
         self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
         self.tabs = QTabWidget(self)
         self.annotate_workspace: VideoWorkspace | None = None
@@ -50,6 +53,8 @@ class MainWindow(QMainWindow):
             self.tabs.addTab(self._tab_content(title), title)
         self.setCentralWidget(self.tabs)
         self.device_label = QLabel("Device: not checked" if device is None else f"Device: {device.description}")
+        self.job_label = QLabel("Job: idle")
+        self.statusBar().addPermanentWidget(self.job_label)
         self.statusBar().addPermanentWidget(self.device_label)
         if self.annotate_workspace is not None and self.finetune_workspace is not None:
             annotate, finetune = self.annotate_workspace.videos, self.finetune_workspace.videos
