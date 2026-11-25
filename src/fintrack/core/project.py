@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from fintrack.core.video import VideoSource
 
 PROJECT_SCHEMA_VERSION: int = 1
+PROJECT_FILE = "fintrack_project.json"
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,10 @@ class VideoEntry:
     video_id: str  # stable id, file stem made unique within the project
     path: Path
     missing: bool  # file not found at open time
+    n_frames: int = 0  # recorded when the video is added
+    fps: float = 0.0
+    width: int = 0
+    height: int = 0
 
 
 class Project:
@@ -56,6 +61,15 @@ class Project:
         raise NotImplementedError("implemented by ticket #3")
 
     def open_video(self, video_id: str) -> VideoSource:
+        raise NotImplementedError("implemented by ticket #3")
+
+    def video(self, video_id: str) -> VideoEntry:
+        raise NotImplementedError("implemented by ticket #3")
+
+    def _section(self, name: str) -> dict:
+        raise NotImplementedError("implemented by ticket #3")
+
+    def _changed(self) -> None:
         raise NotImplementedError("implemented by ticket #3")
 
     def recipe(self, video_id: str) -> AdjustmentRecipe:

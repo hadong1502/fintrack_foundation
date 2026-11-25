@@ -26,7 +26,7 @@ from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, TAIL_KEYPOINTS
 from fintrack.core.labels import check_labels, read_collected_data, write_collected_data
 from fintrack.core.models import ModelLibrary, default_library_path
 from fintrack.core.predictor import Predictor
-from fintrack.core.project import PROJECT_SCHEMA_VERSION, Project, VideoEntry
+from fintrack.core.project import PROJECT_FILE, PROJECT_SCHEMA_VERSION, Project, VideoEntry
 from fintrack.core.recipe import AdjustmentRecipe, apply_recipe, compute_background, crop_offset
 from fintrack.core.tailchain import tail_chain_search
 from fintrack.core.types import (
@@ -52,7 +52,7 @@ __all__ = [
     # adjustment recipes
     "apply_recipe", "compute_background", "crop_offset",
     # project
-    "VideoEntry", "Project",
+    "VideoEntry", "Project", "PROJECT_FILE",
     # labels and QC
     "read_collected_data", "write_collected_data", "check_labels",
     # model library, device, predictor
