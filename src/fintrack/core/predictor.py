@@ -123,3 +123,8 @@ class Predictor:
                     maps = ScoreMaps(hm_np[j], self._stride, loc_np[j], (float(offset[0]), float(offset[1])))
                     results[i] = Prediction(global_decode(maps), maps if return_scoremaps else None)
         return results  # type: ignore[return-value]
+
+
+def batch_size_for(height: int, width: int, budget: int = 1_300_000, max_batch: int = 16) -> int:
+    """max(1, min(max_batch, budget // (height * width)))."""
+    raise NotImplementedError("implemented by ticket #12 task 2")

@@ -8,10 +8,11 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fintrack.core.filters import FilterSettings
+from fintrack.core.filters import FilterSettings, apply_filters  # noqa: F401  (tests monkeypatch annotate.apply_filters)
 
 if TYPE_CHECKING:
     from fintrack.core.recipe import AdjustmentRecipe
+    from fintrack.core.predictor import Predictor
     from fintrack.core.types import CancelToken, ModelInfo, ProgressCallback
 
 
@@ -64,6 +65,27 @@ def annotate_videos(
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     device: str | None = None,
+    *,
+    predictor: Predictor | None = None,
+    batch_size: int | None = None,
 ) -> list[VideoResult]:
     """Writes <stem>_fintrack.h5/.csv/.json (+ optional _fintrack_labeled.mp4, _fintrack_quality.html)."""
-    raise NotImplementedError("implemented by ticket #12")
+    raise NotImplementedError("implemented by ticket #12 task 2")
+
+
+GAP_FILLED_LIKELIHOOD: float = 0.0
+
+
+def run_annotation(progress, cancel, videos, model, output_dir, settings, device=None) -> list[VideoResult]:
+    """Job adapter for JobRunner.submit: calls annotate_videos(videos, model, output_dir, settings, progress, cancel, device)."""
+    raise NotImplementedError("implemented by ticket #12 task 2")
+
+
+def split_progress(fraction: float, n_videos: int) -> tuple[int, float]:
+    """Overall fraction -> (video_index, video_fraction); index clamped to n_videos - 1."""
+    raise NotImplementedError("implemented by ticket #12 task 2")
+
+
+def output_paths(videos: Sequence[str | os.PathLike], output_dir: str | os.PathLike) -> list[dict[str, Path]]:
+    """Per video the keys h5, csv, json, labeled, quality; repeated stems get _2, _3 ... in run order."""
+    raise NotImplementedError("implemented by ticket #12 task 2")
