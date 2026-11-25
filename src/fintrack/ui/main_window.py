@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
 
 if TYPE_CHECKING:
     from fintrack.core import Project
+    from fintrack.ui.workspace import VideoWorkspace
 
 TAB_TITLES = ("Annotate", "Fine-tune", "Models", "Settings")
 
@@ -33,16 +34,26 @@ class MainWindow(QMainWindow):
         self.project = project
         self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
         self.tabs = QTabWidget(self)
-        self.annotate_workspace: QWidget | None = None
-        self.finetune_workspace: QWidget | None = None
+        self.annotate_workspace: VideoWorkspace | None = None
+        self.finetune_workspace: VideoWorkspace | None = None
         for title in TAB_TITLES:
             self.tabs.addTab(self._tab_content(title), title)
         self.setCentralWidget(self.tabs)
+        if self.annotate_workspace is not None and self.finetune_workspace is not None:
+            annotate, finetune = self.annotate_workspace.videos, self.finetune_workspace.videos
+            annotate.videosChanged.connect(finetune.refresh)
+            finetune.videosChanged.connect(annotate.refresh)
         self.resize(1200, 800)
 
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         _open_windows[id(self)] = self
         self.destroyed.connect(partial(_forget_window, id(self)))
+
+    def closeEvent(self, event) -> None:
+        for workspace in (self.annotate_workspace, self.finetune_workspace):
+            if workspace is not None:
+                workspace.shutdown()
+        super().closeEvent(event)
 
     def _tab_content(self, title: str) -> QWidget:
         if self.project is not None and title in ("Annotate", "Fine-tune"):

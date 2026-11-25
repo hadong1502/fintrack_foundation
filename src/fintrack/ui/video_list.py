@@ -29,6 +29,7 @@ _FILTER = "Videos (" + " ".join(f"*{ext}" for ext in VIDEO_EXTENSIONS) + ")"
 class VideoListWidget(QWidget):
     currentVideoChanged = Signal(object)  # video_id str, or None
     tickedChanged = Signal(list)  # list[str]
+    videosChanged = Signal()  # videos added, removed or relocated through this widget
 
     def __init__(self, project: Project, parent=None):
         super().__init__(parent)
@@ -129,6 +130,7 @@ class VideoListWidget(QWidget):
             self._warn(str(exc))
             return []
         self.refresh()
+        self.videosChanged.emit()
         return ids
 
     def relocate(self, video_id: str, new_path: str | os.PathLike) -> None:
@@ -140,11 +142,13 @@ class VideoListWidget(QWidget):
         self.refresh()
         if self._current == video_id:  # let the workspace reopen the now-present video
             self.currentVideoChanged.emit(video_id)
+        self.videosChanged.emit()
 
     def remove(self, video_ids: Sequence[str]) -> None:
         for vid in video_ids:
             self.project.remove_video(vid)
         self.refresh()
+        self.videosChanged.emit()
 
     def _choose_and_add(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(self, "Add videos", "", _FILTER)

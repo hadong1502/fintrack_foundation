@@ -45,17 +45,22 @@ class VideoWorkspace(QWidget):
         try:
             source = self.project.open_video(video_id)
             self.player.set_video(source)
-        except VideoError as exc:
+        except (VideoError, KeyError) as exc:
+            msg = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
             if source is not None:
                 source.close()
             self.player.set_video(None)
-            self.player.view.show_message(str(exc))
-            self.videos.warning_label.setText(str(exc))
+            self.player.view.show_message(msg)
+            self.videos.warning_label.setText(msg)
             self.videos.warning_label.setVisible(True)
             return
         self._source = source
 
-    def closeEvent(self, event) -> None:
+    def shutdown(self) -> None:
+        """Clear the player and close the open source (idempotent)."""
         self.player.set_video(None)
         self._close_source()
+
+    def closeEvent(self, event) -> None:
+        self.shutdown()
         super().closeEvent(event)
