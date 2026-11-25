@@ -10,15 +10,20 @@ import tifffile
 
 
 def _write_movie(path, n, size, fps, color, codec) -> Path:
+    # Always write 3-channel frames with isColor=True; `color` is kept for the signature only. The
+    # grey frames are B=G=R, which is also what VideoCapture hands back for a grey file. OpenCV
+    # 4.11's ffmpeg writer with isColor=False (gray8 input) intermittently raises "Unknown C++
+    # exception from OpenCV code" on the first frame write: about 6% of fresh processes (9/150)
+    # hit it, then every writer in that process fails for a while. isColor=True: 0/150. See
+    # .claude/agent-reports/2026-11-24_t3-cv2-writer-flake.md.
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     width, height = size
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*codec), fps, (width, height), color)
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*codec), fps, (width, height), True)
     if not writer.isOpened():
         raise RuntimeError(f"cannot write {codec} video to {path}")
     for i in range(n):
-        shape = (height, width, 3) if color else (height, width)
-        writer.write(np.full(shape, 10 * i, np.uint8))
+        writer.write(np.full((height, width, 3), 10 * i, np.uint8))
     writer.release()
     return path
 
