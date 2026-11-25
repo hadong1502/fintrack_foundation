@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -31,7 +32,7 @@ class RunPanel(QWidget):
 
     def __init__(self, workspace, library: ModelLibrary, runner: JobRunner, device: DeviceInfo | None = None,
                  job_fn: Callable = run_annotation, choose_folder: Callable[[], str | None] | None = None,
-                 confirm: Callable[[str], bool] | None = None, parent=None):
+                 confirm: Callable[[str], bool] | None = None, clock: Callable[[], float] = time.monotonic, parent=None):
         super().__init__(parent)
         self.workspace = workspace
         self.library = library
@@ -40,6 +41,10 @@ class RunPanel(QWidget):
         self.job_fn = job_fn
         self.choose_folder = choose_folder if choose_folder is not None else self._ask_folder
         self.confirm = confirm if confirm is not None else self._ask_confirm
+        self.clock = clock  # seconds; replaceable in tests
+        self._first_progress: tuple[float, float] | None = None  # (clock, fraction) of the first message
+        self._started_settings: dict = {}
+        self._started_date = ""
         self._active = False  # this panel's job is running
         self._videos: list[Path] = []
         self._folder = ""
@@ -127,6 +132,9 @@ class RunPanel(QWidget):
 
     def run(self) -> None:
         project = self.workspace.project
+        if self.runner.status is JobStatus.RUNNING:  # before any dialog
+            self.status_label.setText(f"A job is already running: {self.runner.name}")
+            return
         ids = self.workspace.videos.ticked_ids()
         name = self.workspace.demo_panel.model_box.currentText()
         if not ids or not name:
@@ -155,6 +163,9 @@ class RunPanel(QWidget):
             self.status_label.setText(f"Could not start the job: {exc}")
             return
         self._videos, self._folder, self._model_name = paths, str(folder), name
+        self._started_settings = settings.to_dict()
+        self._started_date = datetime.now().isoformat(timespec="seconds")
+        self._first_progress = None
         self._active = True
         self.run_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
@@ -173,7 +184,7 @@ class RunPanel(QWidget):
                 _index, frac = split_progress(progress.fraction, len(self._videos))
                 self.video_progress.setValue(round(frac * 100))
                 self.overall_progress.setValue(round(progress.fraction * 100))
-                self.status_label.setText(progress.message)
+                self.status_label.setText(progress.message + self._estimate(progress.fraction))
             return
         self._timer.stop()
         self._active = False
@@ -203,21 +214,69 @@ class RunPanel(QWidget):
         self._update_state()
         self.jobFinished.emit(results)
 
+    def _estimate(self, fraction: float) -> str:
+        """' - about 3 min left' from the progress rate since the first message; '' before 5% progress."""
+        now = self.clock()
+        if self._first_progress is None:
+            self._first_progress = (now, fraction)
+        t0, f0 = self._first_progress
+        if fraction < 0.05 or fraction <= f0 or now <= t0:
+            return ""
+        seconds = (now - t0) * (1.0 - fraction) / (fraction - f0)
+        if seconds < 60:
+            return " - less than a minute left"
+        minutes = round(seconds / 60)
+        if minutes < 90:
+            return f" - about {minutes} min left"
+        return f" - about {minutes // 60} h {minutes % 60} min left"
+
+    def _row_names(self) -> list[str]:
+        """File names, or the output stem (v, v_2 ...) for names that occur more than once in this run."""
+        names = [Path(p).name for p in self._videos]
+        if len(set(n.casefold() for n in names)) == len(names):
+            return names
+        stems = [paths["h5"].name.removesuffix("_fintrack.h5") for paths in output_paths(self._videos, self._folder)]
+        return [stem if names.count(n) > 1 else n for n, stem in zip(names, stems)]
+
     def _show_results(self, results) -> None:
         self.results_list.clear()
-        for r in results:
-            name = Path(r.video).name
-            self.results_list.addItem(f"{name}: ok" if r.ok else f"{name}: failed - {r.error}")
+        names = self._row_names()
+        for i, r in enumerate(results):
+            name = names[i] if i < len(names) else Path(r.video).name
+            if r.ok:
+                text = f"{name}: ok - {r.error}" if r.error else f"{name}: ok"
+            elif r.error == "cancelled":
+                text = f"{name}: cancelled"
+            else:
+                text = f"{name}: failed - {r.error}"
+            self.results_list.addItem(text)
+
+    def record_interrupted(self) -> None:
+        """Record this panel's running job in the history as cancelled; call after the job was shut down."""
+        if not self._active:
+            return
+        status = self.runner.status
+        if status in (JobStatus.DONE, JobStatus.CANCELLED):
+            self._poll()  # finished by itself: the normal path records it
+            return
+        self._timer.stop()
+        self._active = False
+        self.cancel_button.setEnabled(False)
+        self.status_label.setText("Cancelled")
+        try:
+            self._record("cancelled", [], None)
+        except Exception:  # noqa: BLE001  (the window is closing: nothing to show)
+            pass
 
     def _record(self, status: str, results, error: str | None) -> None:
         project = self.workspace.project
         project.add_run({
-            "date": datetime.now().isoformat(timespec="seconds"),
+            "date": self._started_date,
             "model": self._model_name,
             "output_dir": self._folder,
             "videos": [str(p) for p in self._videos],
             "status": status,
             "error": error,
             "results": [{"video": str(r.video), "ok": r.ok, "error": r.error} for r in results],
-            "settings": project.annotation_settings().to_dict(),
+            "settings": self._started_settings,
         })

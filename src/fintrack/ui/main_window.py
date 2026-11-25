@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QLabel, QMainWindow, QTabWidget, QWidget
+from PySide6.QtWidgets import QLabel, QMainWindow, QMessageBox, QTabWidget, QWidget
 
 from fintrack.core.jobs import JobRunner, JobStatus
 
@@ -45,6 +45,7 @@ class MainWindow(QMainWindow):
         self.device = device
         self.models_tab = None
         self.jobs = JobRunner()  # one background job at a time per window
+        self.confirm_close: Callable[[str], bool] = self._ask_close  # replaceable in tests
         self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
         self.tabs = QTabWidget(self)
         self.annotate_workspace: VideoWorkspace | None = None
@@ -107,10 +108,22 @@ class MainWindow(QMainWindow):
         if status is not JobStatus.RUNNING:
             self._job_timer.stop()  # the final text stays until the next job
 
+    def _ask_close(self, message: str) -> bool:
+        return QMessageBox.question(self, "Quit?", message) == QMessageBox.StandardButton.Yes
+
     def closeEvent(self, event) -> None:
+        if self.jobs.status is JobStatus.RUNNING:
+            name = (self.jobs.name or "A job").strip()
+            label = name[:1].lower() + name[1:]
+            if not self.confirm_close(f"{'An' if label[:1] in 'aeiou' else 'A'} {label} is in progress. Stop it and quit?"):
+                event.ignore()
+                return
         self._job_timer.stop()
         try:
             self.jobs.shutdown()
+            run_panel = None if self.annotate_workspace is None else self.annotate_workspace.run_panel
+            if run_panel is not None:
+                run_panel.record_interrupted()
         finally:
             for workspace in (self.annotate_workspace, self.finetune_workspace):
                 if workspace is not None:
