@@ -166,8 +166,7 @@ def test_zoom_keys(qtbot, tmp_path):
 def test_skeleton_and_colours_drawn(qtbot, tmp_path):
     project, vid = make_project(tmp_path)
     window = open_window(qtbot, project, [(vid, 3), (vid, 7)])
-    click_at(window.view, 20, 10)  # eye_left
-    press(window, Qt.Key_Down)
+    click_at(window.view, 20, 10)  # eye_left; eye_right is now selected
     press(window, Qt.Key_Down)  # swimbladder
     click_at(window.view, 40, 25)
     items = window.view.overlay_scene.items()
