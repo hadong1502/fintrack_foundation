@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 PROJECT_SCHEMA_VERSION: int = 1
 PROJECT_FILE = "fintrack_project.json"
+REVIEW_DECISIONS = ("approved", "relabel", "rejected")
 _PROJECT_LEVEL_SECTIONS = frozenset({"annotation_settings"})  # top-level dicts not keyed by video id
 
 
@@ -352,14 +353,39 @@ class Project:
         return self._labels_dir(video_id) / image_name(frame)
 
     def review_decisions(self) -> dict[tuple[str, int], str]:
-        """(video_id, frame) -> "approved" | "relabel" | "rejected"."""
-        raise NotImplementedError("implemented by ticket #11")
+        """(video_id, frame) -> "approved" | "relabel" | "rejected"; unreviewed frames are absent."""
+        return {
+            (video_id, int(frame)): decision
+            for video_id, frames in self._data.get("review", {}).items()
+            for frame, decision in frames.items()
+        }
 
     def set_review_decision(self, video_id: str, frame: int, decision: str | None) -> None:
-        raise NotImplementedError("implemented by ticket #11")
+        """Store (or, with None, clear) the review decision of one frame and save the project file."""
+        if decision is not None and decision not in REVIEW_DECISIONS:
+            raise ValueError(f"decision must be one of {REVIEW_DECISIONS} or None, got {decision!r}")
+        self._raw(video_id)
+        review = self._section("review")
+        frames = review.setdefault(video_id, {})
+        if decision is None:
+            frames.pop(str(int(frame)), None)
+            if not frames:
+                del review[video_id]
+        else:
+            frames[str(int(frame))] = decision
+        self._changed()
 
     def approved_labels(self) -> dict[str, dict[int, Pose]]:
-        raise NotImplementedError("implemented by ticket #11")
+        """Per video, the labels of frames that are labeled now and approved; videos without any are absent."""
+        approved = {key for key, decision in self.review_decisions().items() if decision == "approved"}
+        out: dict[str, dict[int, Pose]] = {}
+        for entry in self.videos():
+            if not any(v == entry.video_id for v, _ in approved):
+                continue
+            keep = {f: pose for f, pose in self.labels(entry.video_id).items() if (entry.video_id, f) in approved}
+            if keep:
+                out[entry.video_id] = keep
+        return out
 
     def run_history(self) -> list[dict]:
         """Past annotation runs, oldest first."""
