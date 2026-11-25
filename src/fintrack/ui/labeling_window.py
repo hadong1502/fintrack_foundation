@@ -3,23 +3,48 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
-from PySide6.QtWidgets import QLabel, QListWidget, QPushButton, QWidget
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPixmap
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
-from fintrack.core import Pose, Predictor, Project
+from fintrack.core import (
+    KEYPOINT_COLORS,
+    KEYPOINTS,
+    Pose,
+    Predictor,
+    Project,
+    apply_recipe,
+    crop_offset,
+    eye_sides_swapped,
+)
 from fintrack.ui.label_view import LabelView
+
+EYE_WARNING = "Eye sides look swapped: with the head pointing left, eye_left should be the lower eye."
+_NOT_VISIBLE = " (not visible)"
+
+
+@dataclass
+class _Work:
+    """One item's working pose. `edited` items are the ones written on save."""
+
+    xy: np.ndarray
+    edited: bool = False
+    hidden: set[str] = field(default_factory=set)  # keypoints deliberately marked not visible
 
 
 class LabelingWindow(QWidget):
-    view: LabelView
-    keypoint_list: QListWidget
-    eye_warning: QLabel
-    swap_eyes_button: QPushButton
-    status_label: QLabel
-    index: int
-    selected: str | None
-    showing_original: bool
-
     def __init__(
         self,
         project: Project,
@@ -30,13 +55,257 @@ class LabelingWindow(QWidget):
         *,
         model_message: str | None = None,
     ):
-        raise NotImplementedError
+        super().__init__(parent)
+        if not items:
+            raise ValueError("LabelingWindow needs at least one (video_id, frame) item")
+        self.setWindowFlag(Qt.Window, True)
+        self.setWindowTitle("Label frames")
+        self.project = project
+        self.items = [(str(v), int(f)) for v, f in items]
+        self.predictor = predictor  # Task 3 pre-fills from it
+        self.tail_chain = tail_chain
+        self.model_message = model_message
+        self.index = 0
+        self.selected: str | None = KEYPOINTS[0]
+        self.showing_original = False
+        self._work: dict[int, _Work] = {}
+        self._saved: dict[str, dict[int, Pose]] = {}  # video -> labels on disk (merged into on save)
+        self._sources: dict[str, object] = {}
+        self._recipes: dict[str, object] = {}
+        self._shown = False
+
+        self.view = LabelView()
+        self.keypoint_list = QListWidget()
+        self.keypoint_list.setFocusPolicy(Qt.NoFocus)
+        for name in KEYPOINTS:
+            row = QListWidgetItem(name)
+            row.setData(Qt.ItemDataRole.UserRole, name)
+            swatch = QPixmap(12, 12)
+            swatch.fill(QColor(*KEYPOINT_COLORS[name]))
+            row.setIcon(QIcon(swatch))
+            self.keypoint_list.addItem(row)
+        self.eye_warning = QLabel(EYE_WARNING)
+        self.eye_warning.setWordWrap(True)
+        self.eye_warning.setStyleSheet("color: #b45309;")
+        self.swap_eyes_button = QPushButton("Swap eyes")
+        self.swap_eyes_button.setFocusPolicy(Qt.NoFocus)
+        self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
+
+        side = QVBoxLayout()
+        side.addWidget(self.keypoint_list, 1)
+        side.addWidget(self.eye_warning)
+        side.addWidget(self.swap_eyes_button)
+        body = QHBoxLayout()
+        body.addWidget(self.view, 1)
+        body.addLayout(side)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.status_label)
+        layout.addLayout(body, 1)
+
+        self.view.pointPlaced.connect(self._on_placed)
+        self.view.pointMoved.connect(self._on_moved)
+        self.view.pointSelected.connect(self._select)
+        self.keypoint_list.itemClicked.connect(lambda row: self._select(row.data(Qt.ItemDataRole.UserRole)))
+        self.swap_eyes_button.clicked.connect(self.swap_eyes)
+        self.view.setFocus()
+        self.go_to(0)
+
+    # -- state -----------------------------------------------------------------------------------------------
+    def _current(self) -> _Work:
+        work = self._work.get(self.index)
+        if work is None:
+            video, frame = self.items[self.index]
+            saved = self._saved_labels(video).get(frame)
+            if saved is not None:
+                work = _Work(xy=saved.xy.copy(), hidden={n for n, v in zip(KEYPOINTS, saved.visible) if not v})
+            else:
+                work = _Work(xy=Pose.empty().xy.copy())
+            self._work[self.index] = work
+        return work
+
+    def _saved_labels(self, video: str) -> dict[int, Pose]:
+        if video not in self._saved:
+            self._saved[video] = self.project.labels(video)
+        return self._saved[video]
 
     def pose(self) -> Pose:
-        raise NotImplementedError
+        return Pose(xy=self._current().xy.copy())
 
+    def _recipe(self, video: str):
+        if video not in self._recipes:
+            self._recipes[video] = self.project.recipe(video)
+        return self._recipes[video]
+
+    def _origin(self) -> tuple[float, float]:
+        if self.showing_original:
+            return (0.0, 0.0)
+        video, _ = self.items[self.index]
+        return tuple(float(v) for v in crop_offset(self._recipe(video)))
+
+    # -- display ---------------------------------------------------------------------------------------------
+    def _refresh_frame(self) -> None:
+        video, frame = self.items[self.index]
+        if video not in self._sources:
+            self._sources[video] = self.project.open_video(video)
+        raw = self._sources[video].frame(frame)
+        if self.showing_original:
+            self.view.set_frame(raw)
+        else:
+            recipe = self._recipe(video)
+            background = self.project.background(video) if recipe.motion_view else None
+            self.view.set_frame(apply_recipe(raw, recipe, background))
+
+    def _refresh(self) -> None:
+        work = self._current()
+        pose = Pose(xy=work.xy)
+        self.view.set_pose(pose, self._origin(), self.selected)
+        for i, name in enumerate(KEYPOINTS):
+            row = self.keypoint_list.item(i)
+            missing = bool(np.isnan(work.xy[i]).any())
+            row.setText(name + (_NOT_VISIBLE if missing and name in work.hidden else ""))
+            font = row.font()
+            font.setBold(name == self.selected)
+            row.setFont(font)
+        self.keypoint_list.blockSignals(True)
+        self.keypoint_list.setCurrentRow(KEYPOINTS.index(self.selected) if self.selected else -1)
+        self.keypoint_list.blockSignals(False)
+        swapped = eye_sides_swapped(pose) is True
+        self.eye_warning.setVisible(swapped)
+        self.swap_eyes_button.setVisible(swapped)
+        video, frame = self.items[self.index]
+        text = f"{video} frame {frame} ({self.index + 1}/{len(self.items)})"
+        if self.model_message:
+            text += f"\nNo model prediction: {self.model_message}"
+        self.status_label.setText(text)
+
+    # -- navigation ------------------------------------------------------------------------------------------
     def go_to(self, index: int) -> None:
-        raise NotImplementedError
+        index = max(0, min(len(self.items) - 1, int(index)))
+        if self._shown and self.items[index][0] != self.items[self.index][0]:
+            self._save_video(self.items[self.index][0])
+        self.index = index
+        self._shown = True
+        work = self._current()
+        missing = [n for i, n in enumerate(KEYPOINTS) if np.isnan(work.xy[i]).any()]
+        self.selected = missing[0] if missing else KEYPOINTS[0]
+        self._refresh_frame()
+        self._refresh()
+
+    def _select(self, name: str | None) -> None:
+        self.selected = name
+        self._refresh()
+
+    def _step_keypoint(self, step: int) -> None:
+        if self.selected is None:
+            self._select(KEYPOINTS[0] if step > 0 else KEYPOINTS[-1])
+        else:
+            self._select(KEYPOINTS[(KEYPOINTS.index(self.selected) + step) % len(KEYPOINTS)])
+
+    @staticmethod
+    def _next_after(name: str) -> str | None:
+        i = KEYPOINTS.index(name) + 1
+        return KEYPOINTS[i] if i < len(KEYPOINTS) else None
+
+    # -- editing ---------------------------------------------------------------------------------------------
+    def _on_placed(self, name: str, x: float, y: float) -> None:
+        self._set_point(name, x, y)
+        self.selected = self._next_after(name)
+        self._refresh()
+
+    def _on_moved(self, name: str, x: float, y: float) -> None:
+        self._set_point(name, x, y)
+        self._refresh()
+
+    def _set_point(self, name: str, x: float, y: float) -> None:
+        work = self._current()
+        work.xy[KEYPOINTS.index(name)] = (x, y)
+        work.hidden.discard(name)
+        work.edited = True
+
+    def mark_not_visible(self) -> None:
+        if self.selected is None:
+            return
+        work = self._current()
+        work.xy[KEYPOINTS.index(self.selected)] = np.nan
+        work.hidden.add(self.selected)
+        work.edited = True
+        self.selected = self._next_after(self.selected)
+        self._refresh()
+
+    def swap_eyes(self) -> None:
+        work = self._current()
+        work.xy[[0, 1]] = work.xy[[1, 0]]
+        if (KEYPOINTS[0] in work.hidden) != (KEYPOINTS[1] in work.hidden):
+            work.hidden ^= {KEYPOINTS[0], KEYPOINTS[1]}
+        work.edited = True
+        self._refresh()
+
+    def toggle_original(self) -> None:
+        self.showing_original = not self.showing_original
+        self._refresh_frame()
+        self._refresh()
+
+    # -- keys ------------------------------------------------------------------------------------------------
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key, mods = event.key(), event.modifiers()
+        if key == Qt.Key_S and mods & Qt.ControlModifier:
+            self.save()
+        elif mods & (Qt.ControlModifier | Qt.AltModifier):
+            event.ignore()
+            return
+        elif key in (Qt.Key_Right, Qt.Key_D):
+            self.go_to(self.index + 1)
+        elif key in (Qt.Key_Left, Qt.Key_A):
+            self.go_to(self.index - 1)
+        elif key == Qt.Key_Down or (key == Qt.Key_Tab and not mods & Qt.ShiftModifier):
+            self._step_keypoint(1)
+        elif key in (Qt.Key_Up, Qt.Key_Backtab) or key == Qt.Key_Tab:
+            self._step_keypoint(-1)
+        elif key == Qt.Key_X:
+            self.mark_not_visible()
+        elif key == Qt.Key_T:
+            self.toggle_original()
+        elif key in (Qt.Key_Plus, Qt.Key_Equal):
+            self.view.zoom(1)
+        elif key == Qt.Key_Minus:
+            self.view.zoom(-1)
+        elif key == Qt.Key_0:
+            self.view.fit()
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+
+    # -- saving ----------------------------------------------------------------------------------------------
+    def _save_video(self, video: str) -> None:
+        edited = {
+            self.items[i][1]: Pose(xy=w.xy.copy())
+            for i, w in self._work.items()
+            if w.edited and self.items[i][0] == video
+        }
+        if not edited:
+            return  # never save an unedited video: an empty label set would delete its folder
+        merged = dict(self._saved_labels(video))
+        merged.update(edited)
+        self.project.save_labels(video, merged)
+        self._saved[video] = merged
+        for i, w in self._work.items():
+            if self.items[i][0] == video:
+                w.edited = False
 
     def save(self) -> None:
-        raise NotImplementedError
+        for video in dict.fromkeys(v for v, _ in self.items):
+            self._save_video(video)
+
+    def closeEvent(self, event) -> None:
+        try:
+            self.save()
+        except Exception as exc:  # noqa: BLE001 - keep the window open so the labels are not lost
+            QMessageBox.critical(self, "Could not save labels", str(exc))
+            event.ignore()
+            return
+        for source in self._sources.values():
+            source.close()
+        self._sources.clear()
+        super().closeEvent(event)
