@@ -33,8 +33,15 @@ class VideoWorkspace(QWidget):
         if demo and library is not None:
             from fintrack.ui.demo_panel import DemoPanel
 
+            from fintrack.ui.filter_panel import FilterPanel
+
             self.demo_panel = DemoPanel(self, library, device)
+            self.filter_panel = FilterPanel(project, self)
+            initial = project.annotation_settings()
+            self.demo_panel.set_filters(initial.tail_chain, initial.filters)
+            self.filter_panel.settingsChanged.connect(lambda s: self.demo_panel.set_filters(s.tail_chain, s.filters))
             self.sourceChanged.connect(self.demo_panel.clear)
+            self.side_panel.addWidget(self.filter_panel)
             self.side_panel.addWidget(self.demo_panel)
 
         if selection:
