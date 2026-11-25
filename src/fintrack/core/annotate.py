@@ -40,7 +40,9 @@ class AnnotationSettings:
         kwargs: dict = {}
         for name in ("tail_chain", "labeled_video", "quality_report"):
             if name in d:
-                kwargs[name] = bool(d[name])
+                if not isinstance(d[name], bool):
+                    raise ValueError(f"{name} must be true or false, got {d[name]!r}")
+                kwargs[name] = d[name]
         if "filters" in d:
             kwargs["filters"] = FilterSettings.from_dict(d["filters"])
         return cls(**kwargs)

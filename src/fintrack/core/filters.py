@@ -32,6 +32,8 @@ class FilterSettings:
                 kwargs[name] = float(kwargs[name])
         if "cutoff_action" in kwargs:
             kwargs["cutoff_action"] = str(kwargs["cutoff_action"])
+            if kwargs["cutoff_action"] not in ("flag", "remove"):
+                raise ValueError(f"cutoff_action must be 'flag' or 'remove', got {kwargs['cutoff_action']!r}")
         if "max_gap" in kwargs:
             kwargs["max_gap"] = int(kwargs["max_gap"])
         return cls(**kwargs)

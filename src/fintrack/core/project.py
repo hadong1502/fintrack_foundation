@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 PROJECT_SCHEMA_VERSION: int = 1
 PROJECT_FILE = "fintrack_project.json"
+_PROJECT_LEVEL_SECTIONS = frozenset({"annotation_settings"})  # top-level dicts not keyed by video id
 
 
 @dataclass(frozen=True)
@@ -183,8 +184,8 @@ class Project:
     def remove_video(self, video_id: str) -> None:
         rec = self._raw(video_id)
         self._data["videos"].remove(rec)
-        for value in self._data.values():
-            if isinstance(value, dict):
+        for key, value in self._data.items():
+            if key not in _PROJECT_LEVEL_SECTIONS and isinstance(value, dict):
                 value.pop(video_id, None)
         self._changed()
 
@@ -285,9 +286,12 @@ class Project:
         from fintrack.core.filters import DEFAULT_FILTERS
 
         raw = self._data.get("annotation_settings")
-        if not raw:
+        if not raw or not isinstance(raw, dict):
             return AnnotationSettings(filters=DEFAULT_FILTERS)
-        return AnnotationSettings.from_dict(raw)
+        try:
+            return AnnotationSettings.from_dict(raw)
+        except (TypeError, ValueError, AttributeError):
+            return AnnotationSettings(filters=DEFAULT_FILTERS)
 
     def set_annotation_settings(self, settings: AnnotationSettings) -> None:
         """Store the settings and save the project file."""
