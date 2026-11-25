@@ -74,6 +74,8 @@ class Project:
         file = folder / PROJECT_FILE
         try:
             text = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise ProjectError(f"Project file is not valid UTF-8 text: {file} ({exc})") from exc
         except FileNotFoundError:
             raise ProjectError(f"Not a fintrack project (file not found): {file}") from None
         except OSError as exc:
