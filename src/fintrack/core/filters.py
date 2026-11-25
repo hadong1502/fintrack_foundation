@@ -37,6 +37,11 @@ class FilterSettings:
         return cls(**kwargs)
 
 
+DEFAULT_FILTERS: FilterSettings = FilterSettings(likelihood_cutoff=0.6)  # cut-off 0.6, flag; speed off
+DEFAULT_MAX_SPEED: float = 50.0  # px per frame offered when the user turns the speed limit on
+SPEED_REANCHOR: int = 5  # consecutive rejected-but-consistent points accepted as real motion
+
+
 @dataclass(frozen=True)
 class FilterResult:
     track: PoseTrack
