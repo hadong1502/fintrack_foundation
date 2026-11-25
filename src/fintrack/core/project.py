@@ -316,7 +316,10 @@ class Project:
         raise NotImplementedError("implemented by ticket #11")
 
     def run_history(self) -> list[dict]:
-        raise NotImplementedError("implemented by ticket #12")
+        """Past annotation runs, oldest first."""
+        return [dict(r) for r in self._data.get("runs", [])]
 
     def add_run(self, record: Mapping) -> None:
-        raise NotImplementedError("implemented by ticket #12")
+        """Append an annotation-run record and save the project file."""
+        self._data.setdefault("runs", []).append(dict(record))
+        self._changed()

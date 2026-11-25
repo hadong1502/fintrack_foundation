@@ -6,7 +6,16 @@ imports neither Qt nor torch/DeepLabCut (those are imported lazily inside the fu
 
 from __future__ import annotations
 
-from fintrack.core.annotate import AnnotationSettings, VideoResult, annotate_videos
+from fintrack.core.annotate import (
+    GAP_FILLED_LIKELIHOOD,
+    AnnotationSettings,
+    VideoResult,
+    annotate_videos,
+    output_paths,
+    run_annotation,
+    split_progress,
+)
+from fintrack.core.annotate_outputs import pose_table
 from fintrack.core.autoadjust import auto_adjust
 from fintrack.core.autoselect import auto_select
 from fintrack.core.demo import DEMO_WINDOW, demo_frames, demo_result, demo_run
@@ -40,7 +49,7 @@ from fintrack.core.models import (
     read_model_info,
     write_model_package,
 )
-from fintrack.core.predictor import Predictor
+from fintrack.core.predictor import Predictor, batch_size_for
 from fintrack.core.project import PROJECT_FILE, PROJECT_SCHEMA_VERSION, Project, VideoEntry
 from fintrack.core.recipe import AdjustmentRecipe, apply_recipe, compute_background, crop_offset
 from fintrack.core.tailchain import (
@@ -78,7 +87,7 @@ __all__ = [
     "read_collected_data", "write_collected_data", "check_labels",
     # model library, device, predictor
     "default_library_path", "ModelLibrary", "MODEL_MANIFEST", "MODEL_FORMAT_VERSION", "BASE_MODEL_NAME",
-    "write_model_package", "read_model_info", "DeviceInfo", "select_device", "Predictor",
+    "write_model_package", "read_model_info", "DeviceInfo", "select_device", "Predictor", "batch_size_for",
     # tail-chain search, filters
     "tail_chain_search", "global_decode", "SEGMENT_PER_HEAD", "TAIL1_RADIUS_FACTOR", "MIN_RADIUS_CELLS",
     "FilterSettings", "FilterResult", "apply_filters",
@@ -86,7 +95,8 @@ __all__ = [
     # demo run, auto-adjust, auto-select
     "DEMO_WINDOW", "demo_frames", "demo_run", "demo_result", "auto_adjust", "auto_select",
     # jobs, annotation run
-    "AnnotationSettings", "VideoResult", "annotate_videos", "JobStatus", "JobRunner",
+    "AnnotationSettings", "VideoResult", "annotate_videos", "run_annotation", "split_progress", "output_paths",
+    "GAP_FILLED_LIKELIHOOD", "pose_table", "JobStatus", "JobRunner",
     # fine-tuning
     "FineTuneSettings", "FineTuneResult", "fine_tune",
 ]

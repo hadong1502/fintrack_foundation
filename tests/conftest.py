@@ -48,3 +48,14 @@ def base_info(base_package_dir):
     from fintrack.core import read_model_info
 
     return read_model_info(base_package_dir)
+
+
+@pytest.fixture(autouse=True)
+def _no_blocking_close_dialog(monkeypatch):
+    """MainWindow asks before closing over a running job; a modal box would hang a headless test, so the default
+    answer here is Yes. Tests of the question itself set `window.confirm_close`."""
+    try:
+        from fintrack.ui.main_window import MainWindow
+    except Exception:  # noqa: BLE001  (core-only environments without Qt)
+        return
+    monkeypatch.setattr(MainWindow, "_ask_close", lambda self, message: True)

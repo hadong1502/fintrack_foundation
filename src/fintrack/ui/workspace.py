@@ -17,11 +17,12 @@ class VideoWorkspace(QWidget):
     sourceChanged = Signal()  # after a video selection has been handled and `current_source()` is up to date
 
     def __init__(self, project: Project, parent=None, *, library=None, device=None, demo: bool = False,
-                 selection: bool = False):
+                 selection: bool = False, runner=None):
         super().__init__(parent)
         self.project = project
         self.selection_panel = None  # a FrameSelectionPanel when selection=True (ticket #9)
         self.demo_panel = None  # a DemoPanel when demo=True and a library is given (ticket #6)
+        self.run_panel = None  # a RunPanel when the demo panel is built and a runner is given (ticket #12)
         self.filter_panel = None  # a FilterPanel exactly when demo_panel is not None (ticket #7)
         self._source: VideoSource | None = None
         self.videos = VideoListWidget(project, self)
@@ -42,6 +43,11 @@ class VideoWorkspace(QWidget):
             self.sourceChanged.connect(self.demo_panel.clear)
             self.side_panel.addWidget(self.filter_panel)
             self.side_panel.addWidget(self.demo_panel)
+            if runner is not None:
+                from fintrack.ui.run_panel import RunPanel
+
+                self.run_panel = RunPanel(self, library, runner, device)
+                self.side_panel.addWidget(self.run_panel)
 
         if selection:
             from fintrack.ui.frame_selection_panel import FrameSelectionPanel
