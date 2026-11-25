@@ -13,9 +13,10 @@ from fintrack.ui.video_list import VideoListWidget
 class VideoWorkspace(QWidget):
     """Owns the open `VideoSource` of the selected video and feeds it to the player."""
 
-    def __init__(self, project: Project, parent=None):
+    def __init__(self, project: Project, parent=None, *, library=None, device=None, demo: bool = False):
         super().__init__(parent)
         self.project = project
+        self.demo_panel = None  # a DemoPanel when demo=True and a library is given (ticket #6)
         self._source: VideoSource | None = None
         self.videos = VideoListWidget(project, self)
         self.player = PlayerWidget(self)

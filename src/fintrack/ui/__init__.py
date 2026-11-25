@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from fintrack.ui.demo_panel import DemoPanel
 from fintrack.ui.main_window import MainWindow
 from fintrack.ui.models_tab import ModelsTab
+from fintrack.ui.pose_overlay import PoseOverlay
 from fintrack.ui.recipe_panel import RecipePanel
 from fintrack.ui.start_dialog import StartDialog
 from fintrack.ui.video_list import VideoListWidget
 from fintrack.ui.workspace import VideoWorkspace
 
-__all__ = ["MainWindow", "ModelsTab","RecipePanel", "StartDialog", "VideoListWidget", "VideoWorkspace"]
+__all__ = ["DemoPanel", "MainWindow", "ModelsTab", "PoseOverlay", "RecipePanel", "StartDialog", "VideoListWidget", "VideoWorkspace"]

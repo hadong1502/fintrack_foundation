@@ -22,7 +22,7 @@ from fintrack.core.errors import (
 from fintrack.core.filters import FilterResult, FilterSettings, apply_filters
 from fintrack.core.finetune import FineTuneResult, FineTuneSettings, fine_tune
 from fintrack.core.jobs import JobRunner, JobStatus
-from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, TAIL_KEYPOINTS
+from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, SKELETON, TAIL_KEYPOINTS
 from fintrack.core.labels import check_labels, read_collected_data, write_collected_data
 from fintrack.core.models import (
     BASE_MODEL_NAME,
@@ -58,7 +58,7 @@ from fintrack.core.video import VIDEO_EXTENSIONS, VideoSource, open_video
 
 __all__ = [
     # shared types
-    "KEYPOINTS", "TAIL_KEYPOINTS", "KEYPOINT_COLORS", "Pose", "PoseTrack", "AdjustmentRecipe", "ModelInfo",
+    "KEYPOINTS", "TAIL_KEYPOINTS", "KEYPOINT_COLORS", "SKELETON", "Pose", "PoseTrack", "AdjustmentRecipe", "ModelInfo",
     "QCFlag", "ScoreMaps", "Prediction", "CancelToken", "Progress", "ProgressCallback", "PROJECT_SCHEMA_VERSION",
     "FintrackError", "ProjectError", "VideoError", "ModelError", "ReadOnlyModelError", "JobBusyError",
     # video source
