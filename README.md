@@ -18,8 +18,8 @@ conda env create -f environment.yml
 conda activate fintrack
 ```
 
-Then start the app with `python -m fintrack` from the `src` folder, or install the package into the environment
-(`pip install -e .`) to get the `fintrack` command.
+Install the package into that environment once (`pip install -e .`), then start the app with `fintrack` or
+`python -m fintrack`.
 
 ## Tests
 
