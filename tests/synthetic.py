@@ -1,0 +1,49 @@
+"""Synthetic videos for tests: tiny uniform-grey movies and tif stacks, written into a temp folder."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+import tifffile
+
+
+def _write_movie(path, n, size, fps, color, codec) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    width, height = size
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*codec), fps, (width, height), color)
+    if not writer.isOpened():
+        raise RuntimeError(f"cannot write {codec} video to {path}")
+    for i in range(n):
+        shape = (height, width, 3) if color else (height, width)
+        writer.write(np.full(shape, 10 * i, np.uint8))
+    writer.release()
+    return path
+
+
+def write_avi(path, n=20, size=(64, 48), fps=30.0, color=False, codec="FFV1") -> Path:
+    """Frame i is uniform grey level 10*i (B=G=R=10*i when `color`). `size` is (width, height)."""
+    return _write_movie(path, n, size, fps, color, codec)
+
+
+def write_mp4(path, n=20, size=(64, 48), fps=30.0) -> Path:
+    """Same content as write_avi, lossy mp4v codec."""
+    return _write_movie(path, n, size, fps, True, "mp4v")
+
+
+def write_tif(path, n=20, size=(64, 48), dtype="uint8", rgb=False) -> Path:
+    """One page per frame. uint8: frame i is uniform 10*i; uint16: 1000*i. `rgb` writes (n, H, W, 3), R=G=B."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    width, height = size
+    step = {"uint8": 10, "uint16": 1000}[dtype]
+    levels = (np.arange(n) * step).astype(dtype)
+    stack = np.broadcast_to(levels[:, None, None], (n, height, width)).copy()
+    if rgb:
+        stack = np.repeat(stack[..., None], 3, axis=-1)
+        tifffile.imwrite(str(path), stack, photometric="rgb")
+    else:
+        tifffile.imwrite(str(path), stack, photometric="minisblack")
+    return path

@@ -27,6 +27,11 @@ class VideoSource:
         """Frame `index` as uint8 (H, W); IndexError out of range."""
         raise NotImplementedError("implemented by ticket #3")
 
+    @property
+    def cached_frames(self) -> int:
+        """Number of frames now held in the cache."""
+        raise NotImplementedError("implemented by ticket #3")
+
     def close(self) -> None:
         raise NotImplementedError("implemented by ticket #3")
 
