@@ -81,6 +81,7 @@ class _Box:
 
     def __init__(self, value):
         self.value = value
+        self.error: Exception | None = None  # a failed load is not retried
 
 
 def split_progress(fraction: float, n_videos: int) -> tuple[int, float]:
@@ -93,12 +94,15 @@ def split_progress(fraction: float, n_videos: int) -> tuple[int, float]:
 def output_paths(videos: Sequence[str | os.PathLike], output_dir: str | os.PathLike) -> list[dict[str, Path]]:
     """Per video the keys h5, csv, json, labeled, quality; repeated stems get _2, _3 ... in run order."""
     out = Path(output_dir)
-    seen: dict[str, int] = {}
+    used: set[str] = set()  # compared case-insensitively: Windows and macOS treat V and v as one file
     result = []
     for v in videos:
         stem = Path(v).stem
-        seen[stem] = seen.get(stem, 0) + 1
-        name = stem if seen[stem] == 1 else f"{stem}_{seen[stem]}"
+        name, k = stem, 1
+        while name.casefold() in used:
+            k += 1
+            name = f"{stem}_{k}"
+        used.add(name.casefold())
         base = f"{name}_fintrack"
         result.append(
             {
@@ -140,10 +144,16 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
         else:
             height, width = video.height, video.width
         bs = batch_size if batch_size is not None else batch_size_for(height, width)
+        if box.error is not None:
+            raise box.error
         if box.value is None:
             from fintrack.core.predictor import Predictor
 
-            box.value = Predictor(model, device, batch_size=bs)
+            try:
+                box.value = Predictor(model, device, batch_size=bs)
+            except Exception as err:
+                box.error = err
+                raise
         box.value.batch_size = bs
 
         poses = []  # only poses are kept, never frames or score maps
@@ -155,10 +165,12 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
             for pr in box.value.predict(chunk, return_scoremaps=settings.tail_chain, offset=offset):
                 poses.append(tail_chain_search(pr.scoremaps) if settings.tail_chain else pr.pose)
         report(total, total)
+        if cancel is not None and cancel.cancelled:  # cancelled during the last batch: discard the video
+            raise _Cancelled
 
     xy = np.stack([np.asarray(p.xy, dtype=float) for p in poses])
     lik = np.stack([np.asarray(p.likelihood, dtype=float) for p in poses])
-    track = PoseTrack(frames=np.arange(total), xy=xy, likelihood=lik)
+    track = PoseTrack(frames=np.arange(total, dtype=np.int64), xy=xy, likelihood=lik)
     if not _filters_off(settings.filters):
         track = apply_filters(track, settings.filters).track  # one call over the whole video
     table = pose_table(track, scorer)
@@ -180,13 +192,18 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
     }
     keys = ("h5", "csv", "json")
     parts = {k: paths[k].with_name(paths[k].name + ".part") for k in keys}
+    renamed: list[Path] = []
     try:
-        paths["h5"].parent.mkdir(parents=True, exist_ok=True)
-        table.to_hdf(parts["h5"], key="df_with_missing", mode="w")
+        table.to_hdf(parts["h5"], key="df_with_missing", format="table", mode="w")
         table.to_csv(parts["csv"])
         parts["json"].write_text(json.dumps(record, indent=2), encoding="utf-8")
         for k in keys:
             os.replace(parts[k], paths[k])
+            renamed.append(paths[k])
+    except BaseException:
+        for done in renamed:  # a video either has all its files or none
+            done.unlink(missing_ok=True)
+        raise
     finally:
         for part in parts.values():
             part.unlink(missing_ok=True)
@@ -214,15 +231,40 @@ def annotate_videos(
     scorer = f"fintrack_{model.name}"
     box = _Box(predictor)
     results: list[VideoResult] = []
+    problem = _check_output_dir(Path(output_dir))
+    if problem is not None:
+        return [VideoResult(Path(v), False, error=problem) for v, _ in videos]
+    saved_batch_size = getattr(predictor, "batch_size", None)
+    try:
+        _run_videos(videos, all_paths, n, model, settings, progress, cancel, box, batch_size, device, scorer, results)
+    finally:
+        if predictor is not None and saved_batch_size is not None:
+            predictor.batch_size = saved_batch_size  # a caller's predictor is left as it was
+    return results
+
+
+def _check_output_dir(out: Path) -> str | None:
+    """None when `out` exists (or can be created) and a file can be written there, else a one-line message."""
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        probe = out / f".fintrack_write_test_{os.getpid()}"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as err:
+        reason = " ".join(str(err).split())
+        return f"Cannot write to output folder {out}: {reason}"
+    return None
+
+
+def _run_videos(videos, all_paths, n, model, settings, progress, cancel, box, batch_size, device, scorer, results):
     for i, ((path, recipe), paths) in enumerate(zip(videos, all_paths)):
         try:
             outputs = _annotate_one(i, n, path, recipe, model, paths, settings, progress, cancel, box, batch_size, device, scorer)
             results.append(VideoResult(Path(path), True, outputs))
         except _Cancelled:
             results.append(VideoResult(Path(path), False, error="cancelled"))
-            return results
+            return
         except Exception as err:
             results.append(VideoResult(Path(path), False, error=f"{path}: {err}"))
         if progress is not None:
             progress(Progress((i + 1) / n, f"Video {i + 1}/{n} {Path(path).name}: done"))
-    return results
