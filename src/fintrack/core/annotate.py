@@ -14,7 +14,7 @@ import numpy as np
 
 import fintrack
 
-from fintrack.core.annotate_outputs import pose_table
+from fintrack.core.annotate_outputs import Cancelled, pose_table, write_labeled_video, write_quality_report
 from fintrack.core.filters import FilterSettings, apply_filters  # tests monkeypatch annotate.apply_filters
 from fintrack.core.predictor import batch_size_for
 from fintrack.core.recipe import apply_recipe, compute_background, crop_offset
@@ -72,8 +72,7 @@ class VideoResult:
 GAP_FILLED_LIKELIHOOD: float = 0.0  # likelihood written for gap-filled points
 
 
-class _Cancelled(Exception):
-    pass
+_Cancelled = Cancelled
 
 
 class _Box:
@@ -130,9 +129,11 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
     """Annotate one video and return its output files. Raises _Cancelled. Temporary files are removed on any exit."""
     name = Path(path).name
 
+    scale = 0.8 if settings.labeled_video else 1.0  # the labeled video takes the last 0.2 of the video
+
     def report(k: int, total: int) -> None:
         if progress is not None:
-            progress(Progress((index + k / total) / n_videos, f"Video {index + 1}/{n_videos} {name}: frame {k}/{total}"))
+            progress(Progress((index + scale * k / total) / n_videos, f"Video {index + 1}/{n_videos} {name}: frame {k}/{total}"))
 
     with VideoSource(path) as video:
         total = video.n_frames
@@ -171,11 +172,18 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
     xy = np.stack([np.asarray(p.xy, dtype=float) for p in poses])
     lik = np.stack([np.asarray(p.likelihood, dtype=float) for p in poses])
     track = PoseTrack(frames=np.arange(total, dtype=np.int64), xy=xy, likelihood=lik)
+    flags = np.zeros(lik.shape, dtype=bool)
     if not _filters_off(settings.filters):
-        track = apply_filters(track, settings.filters).track  # one call over the whole video
+        filtered = apply_filters(track, settings.filters)  # one call over the whole video
+        track, flags = filtered.track, np.asarray(filtered.flags, dtype=bool)
     table = pose_table(track, scorer)
 
     dev = getattr(box.value, "device", None)
+    keys = ("h5", "csv", "json")
+    if settings.labeled_video:
+        keys += ("labeled",)
+    if settings.quality_report:
+        keys += ("quality",)
     record = {
         "video": str(Path(path).resolve()),
         "model": {"name": model.name, "parent": model.parent, "created": model.created},
@@ -187,13 +195,27 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
         "n_frames": total,
         "device": getattr(dev, "device", device),
         "scorer": scorer,
-        "outputs": [paths[k].name for k in ("h5", "csv", "json")],
+        "outputs": [paths[k].name for k in keys],
         "gap_filled_likelihood": GAP_FILLED_LIKELIHOOD,
     }
-    keys = ("h5", "csv", "json")
     parts = {k: paths[k].with_name(paths[k].name + ".part") for k in keys}
+    if "labeled" in parts:  # OpenCV picks the container from the extension, so keep .mp4 last
+        parts["labeled"] = paths["labeled"].with_name(paths["labeled"].stem + ".part.mp4")
     renamed: list[Path] = []
     try:
+        if settings.labeled_video:
+
+            def labeled_progress(f: float) -> None:
+                if progress is not None:
+                    progress(Progress((index + 0.8 + 0.2 * f) / n_videos, f"Video {index + 1}/{n_videos} {name}: labeled video"))
+
+            with VideoSource(path) as video:  # original, unadjusted frames
+                write_labeled_video(video, track, flags, parts["labeled"], labeled_progress, cancel)
+        if settings.quality_report:
+            with VideoSource(path) as video:
+                write_quality_report(video, track, flags, parts["quality"], f"FinTrack quality report: {name} ({model.name})")
+        if cancel is not None and cancel.cancelled:
+            raise _Cancelled
         table.to_hdf(parts["h5"], key="df_with_missing", format="table", mode="w")
         table.to_csv(parts["csv"])
         parts["json"].write_text(json.dumps(record, indent=2), encoding="utf-8")
@@ -224,7 +246,7 @@ def annotate_videos(
 ) -> list[VideoResult]:
     """Writes <stem>_fintrack.h5/.csv/.json (+ optional _fintrack_labeled.mp4, _fintrack_quality.html).
 
-    This task writes the pose files and the record; the labeled video and quality report come from later tasks.
+    Every file is written as .part and renamed at the end; on failure or cancel none of a video's files remain.
     """
     n = len(videos)
     all_paths = output_paths([v for v, _ in videos], output_dir)
