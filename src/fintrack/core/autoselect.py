@@ -101,6 +101,20 @@ def _capacity(candidates, min_spacing: int) -> int:
     return count
 
 
+def _repack(candidates, fixed: list[int], target: int, min_spacing: int) -> list[int]:
+    """Greedy picks dead-ended below target: keep `fixed` and refill the gaps around them with the maximum packing of
+    the free candidates (leftmost greedy is optimal on a line), thinned evenly when it holds more than needed."""
+    pack: list[int] = []
+    for f in candidates:
+        f = int(f)
+        if _free(f, fixed, min_spacing) and (not pack or f - pack[-1] >= min_spacing):
+            pack.append(f)
+    need = max(0, target - len(fixed))
+    if len(pack) > need:  # len/need >= 1, so the indices i * len // need are distinct and the thinned set still fits
+        pack = [pack[i * len(pack) // need] for i in range(need)]
+    return sorted(fixed + pack)
+
+
 def _choose(candidates, feats, scores, n, min_spacing, rng) -> list[int]:
     """n // 2 uncertain frames first (fewer if spacing or clip length leave no room), then variety for the rest of
     the room, then any slots variety could not fill go back to the next most uncertain frames."""
@@ -116,6 +130,7 @@ def _choose(candidates, feats, scores, n, min_spacing, rng) -> list[int]:
 
     if scores is not None:
         take_uncertain(min(n // 2, target // 2))
+    fixed = list(chosen)
     k = min(target - len(chosen), len(candidates))
     if k > 0:  # variety: the frame nearest each k-means centroid
         centers = _kmeans(feats, k, rng)
@@ -132,6 +147,7 @@ def _choose(candidates, feats, scores, n, min_spacing, rng) -> list[int]:
         while len(chosen) < target:
             free = [j for j, f in enumerate(candidates) if _free(int(f), chosen, min_spacing)]
             if not free:
+                chosen = _repack(candidates, fixed, target, min_spacing)
                 break
             idx = [order[c] for c in chosen]
             if idx:

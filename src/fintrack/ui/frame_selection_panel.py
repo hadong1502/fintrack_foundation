@@ -132,6 +132,7 @@ class FrameSelectionPanel(QWidget):
                 predictor,
                 exclude={video_id: project.frame_selection(video_id)},
                 selected={video_id: project.frame_selection(video_id)},
+                seed=0,  # the same video gives the same proposals
                 backgrounds={video_id: background} if background is not None else None,
             )[video_id]
             project.add_frames(video_id, chosen, "auto")
