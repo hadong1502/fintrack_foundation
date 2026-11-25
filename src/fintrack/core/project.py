@@ -248,10 +248,35 @@ class Project:
 
     def frame_selection(self, video_id: str) -> list[int]:
         """Chosen frames, sorted and unique."""
-        raise NotImplementedError("implemented by ticket #9")
+        self._raw(video_id)
+        return list(self._section("frame_selection").get(video_id, {}).get("frames", []))
 
     def set_frame_selection(self, video_id: str, frames: Iterable[int]) -> None:
-        raise NotImplementedError("implemented by ticket #9")
+        """Replace the selection. Frames that were already marked keep their mark; new ones are marked manual."""
+        self.add_frames(video_id, frames, "manual", replace=True)
+
+    def frame_marks(self, video_id: str) -> dict[int, str]:
+        """frame -> "manual" | "auto" for every chosen frame, in frame order."""
+        auto = set(self._section("frame_selection").get(video_id, {}).get("auto", []))
+        return {f: ("auto" if f in auto else "manual") for f in self.frame_selection(video_id)}
+
+    def add_frames(self, video_id: str, frames: Iterable[int], mark: str = "manual", replace: bool = False) -> None:
+        """Add frames marked `mark` ("manual" or "auto") to the selection; an already chosen frame keeps its mark.
+
+        With replace=True the selection becomes exactly `frames` (existing marks kept, new frames get `mark`).
+        """
+        if mark not in ("manual", "auto"):
+            raise ValueError(f"mark must be 'manual' or 'auto', got {mark!r}")
+        self._raw(video_id)
+        new = {int(f) for f in frames}
+        old = self.frame_marks(video_id)
+        keep = new if replace else new | set(old)
+        marks = {f: old.get(f, mark) for f in keep}
+        self._section("frame_selection")[video_id] = {
+            "frames": sorted(marks),
+            "auto": sorted(f for f, m in marks.items() if m == "auto"),
+        }
+        self._changed()
 
     def labels(self, video_id: str) -> dict[int, Pose]:
         """frame -> label."""

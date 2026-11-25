@@ -74,7 +74,8 @@ class MainWindow(QMainWindow):
             from fintrack.ui.workspace import VideoWorkspace
 
             workspace = VideoWorkspace(
-                self.project, library=self.library, device=self.device, demo=(title == "Annotate")
+                self.project, library=self.library, device=self.device, demo=(title == "Annotate"),
+                selection=(title == "Fine-tune"),
             )
             if title == "Annotate":
                 self.annotate_workspace = workspace
