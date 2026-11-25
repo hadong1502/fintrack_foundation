@@ -13,8 +13,9 @@ from fintrack.core.types import ModelInfo, Prediction
 class Predictor:
     model: ModelInfo
     device: DeviceInfo
+    batch_size: int
 
-    def __init__(self, model: ModelInfo, device: str | None = None):
+    def __init__(self, model: ModelInfo, device: str | None = None, batch_size: int = 4):
         raise NotImplementedError("implemented by ticket #6")
 
     def predict(
