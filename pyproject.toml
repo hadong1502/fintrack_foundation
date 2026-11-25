@@ -29,7 +29,7 @@ where = ["src"]
 minversion = "7.0"
 testpaths = ["tests"]
 # Import the package straight from the source tree, no install needed.
-pythonpath = ["src", "tests"]
+pythonpath = ["src", "tests", "scripts"]
 addopts = "-ra"
 markers = [
     "model: needs the base model package",
