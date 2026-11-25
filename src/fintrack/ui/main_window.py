@@ -40,6 +40,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.project = project
         self.library = library
+        self.device = device
         self.models_tab = None
         self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
         self.tabs = QTabWidget(self)
@@ -54,6 +55,8 @@ class MainWindow(QMainWindow):
             annotate, finetune = self.annotate_workspace.videos, self.finetune_workspace.videos
             annotate.videosChanged.connect(finetune.refresh)
             finetune.videosChanged.connect(annotate.refresh)
+        if self.models_tab is not None and self.annotate_workspace is not None and self.annotate_workspace.demo_panel:
+            self.models_tab.modelsChanged.connect(self.annotate_workspace.demo_panel.refresh_models)
         self.resize(1200, 800)
 
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -70,7 +73,9 @@ class MainWindow(QMainWindow):
         if self.project is not None and title in ("Annotate", "Fine-tune"):
             from fintrack.ui.workspace import VideoWorkspace
 
-            workspace = VideoWorkspace(self.project)
+            workspace = VideoWorkspace(
+                self.project, library=self.library, device=self.device, demo=(title == "Annotate")
+            )
             if title == "Annotate":
                 self.annotate_workspace = workspace
             else:

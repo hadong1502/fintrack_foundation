@@ -1,21 +1,31 @@
-"""Demo panel on the Annotate tab: model picker and Demo run button (ticket #6 stub)."""
+"""Demo panel on the Annotate tab: model picker, Demo run toggle and status (ticket #6)."""
 
 from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QWidget
+import numpy as np
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from fintrack.core import DeviceInfo, FilterSettings, ModelInfo, ModelLibrary, Predictor
+from fintrack.core import (
+    DeviceInfo,
+    FilterSettings,
+    ModelInfo,
+    ModelLibrary,
+    Predictor,
+    VideoError,
+    crop_offset,
+    demo_run,
+)
 from fintrack.ui.pose_overlay import PoseOverlay
+
+NO_MODEL_MSG = "No model available: import or select one in the Models tab."
 
 
 class DemoPanel(QWidget):
-    model_box: QComboBox
-    demo_button: QPushButton
-    status_label: QLabel
-    overlay: PoseOverlay
-    tail_chain: bool = True
+    """Runs the model on the current frame and draws the result; nothing is written to disk."""
+
+    tail_chain: bool = True  # set by the filter panel (#7)
     filters: FilterSettings | None = None
 
     def __init__(
@@ -26,13 +36,100 @@ class DemoPanel(QWidget):
         predictor_factory: Callable[[ModelInfo, str | None], Predictor] = Predictor,
         parent=None,
     ):
-        raise NotImplementedError
+        super().__init__(parent)
+        self.workspace = workspace
+        self.library = library
+        self.device = device
+        self._factory = predictor_factory
+        self._predictors: dict[tuple[str, str | None], Predictor] = {}
+        self.overlay = PoseOverlay(workspace.player.view.overlay_scene)
+
+        self.model_box = QComboBox(self)
+        self.demo_button = QPushButton("Demo run", self)
+        self.status_label = QLabel("", self)
+        self.status_label.setWordWrap(True)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.model_box)
+        layout.addWidget(self.demo_button)
+        layout.addWidget(self.status_label)
+
+        self.demo_button.clicked.connect(self.run_demo)
+        self.model_box.currentIndexChanged.connect(self._update_state)
+        workspace.player.frameChanged.connect(self.clear)
+        workspace.videos.currentVideoChanged.connect(self.clear)
+        workspace.recipe_panel.recipeChanged.connect(self.clear)
+        self.refresh_models()
 
     def refresh_models(self) -> None:
-        raise NotImplementedError
+        """Reload the model names, keeping the selection when it still exists (else the default)."""
+        keep = self.model_box.currentText()
+        names = [m.name for m in self.library.list()] if self.library is not None else []
+        default = self.library.default() if self.library is not None else None
+        self.model_box.blockSignals(True)
+        self.model_box.clear()
+        self.model_box.addItems(names)
+        want = keep if keep in names else (default.name if default is not None else None)
+        if want in names:
+            self.model_box.setCurrentIndex(names.index(want))
+        self.model_box.blockSignals(False)
+        for key in [k for k in self._predictors if k[0] not in names]:
+            del self._predictors[key]
+        self._update_state()
+
+    def _update_state(self, *_args) -> None:
+        if self.model_box.count() == 0:
+            self.demo_button.setEnabled(False)
+            self.status_label.setText(NO_MODEL_MSG)
+        elif self.workspace.current_source() is None:
+            self.demo_button.setEnabled(False)
+            self.status_label.setText("Select a video to run the demo.")
+        else:
+            self.demo_button.setEnabled(True)
+            self.status_label.setText("")
+
+    def clear(self, *_args) -> None:
+        self.overlay.clear()
+        self._update_state()
+
+    def _predictor(self, name: str) -> Predictor:
+        device = None if self.device is None else self.device.device
+        key = (name, device)
+        if key not in self._predictors:
+            self.status_label.setText("Loading model…")
+            QApplication.processEvents()
+            self._predictors[key] = self._factory(self.library.get(name), device)
+        return self._predictors[key]
 
     def run_demo(self) -> None:
-        raise NotImplementedError
-
-    def clear(self) -> None:
-        raise NotImplementedError
+        if self.overlay.visible:
+            self.clear()
+            return
+        ws = self.workspace
+        source, video_id = ws.current_source(), ws.videos.current_id()
+        name = self.model_box.currentText()
+        if source is None or video_id is None or not name:
+            self._update_state()
+            return
+        try:
+            predictor = self._predictor(name)
+        except Exception as exc:  # ModelError or any load failure: show it, never raise out of a slot
+            self.status_label.setText(f"Could not load model {name!r}: {exc}")
+            return
+        recipe = ws.recipe_panel.recipe()
+        frame = ws.player.current_frame
+        try:
+            background = ws.project.background(video_id) if recipe.motion_view else None
+            pose = demo_run(
+                source, frame, recipe, predictor,
+                filters=self.filters, tail_chain=self.tail_chain, background=background,
+            )
+        except VideoError as exc:
+            self.status_label.setText(str(exc))
+            return
+        except Exception as exc:
+            self.status_label.setText(f"Demo failed: {exc}")
+            return
+        self.overlay.show(pose, origin=crop_offset(recipe))
+        like = pose.likelihood
+        mean = float(np.mean(like)) if like is not None and len(like) else float("nan")
+        self.status_label.setText(f"Demo: frame {frame}, mean likelihood {mean:.2f}")

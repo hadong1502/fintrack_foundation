@@ -24,6 +24,11 @@ class VideoWorkspace(QWidget):
         self.side_panel.addWidget(self.videos)
         self.recipe_panel = RecipePanel(project, self)
         self.side_panel.addWidget(self.recipe_panel)
+        if demo and library is not None:
+            from fintrack.ui.demo_panel import DemoPanel
+
+            self.demo_panel = DemoPanel(self, library, device)
+            self.side_panel.addWidget(self.demo_panel)
 
         layout = QHBoxLayout(self)
         layout.addLayout(self.side_panel)
