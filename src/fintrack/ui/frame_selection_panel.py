@@ -122,21 +122,51 @@ class FrameSelectionPanel(QWidget):
             window.raise_()
             window.activateWindow()
             return
-        items = self._label_items()
+        items, skipped = self._openable_items()
         if not items:
+            self.status_label.setText("; ".join(skipped) or "No frames selected to label.")
             return
         predictor, message = None, None
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            predictor = self._predictor()
-            if predictor is None:
-                message = "no model in the library"
-        except Exception as exc:  # noqa: BLE001 - the window still opens, without pre-fill
-            message = str(exc) or type(exc).__name__
-        # top-level on purpose (no Qt parent): the window must outlive a rebuilt panel and is closed by release()
-        self.labeling_window = LabelingWindow(
-            self.workspace.project, items, predictor, model_message=message
-        )
+            self.status_label.setText("Loading model...")
+            QApplication.processEvents()
+            try:
+                predictor = self._predictor()
+                if predictor is None:
+                    message = "no model in the library"
+            except Exception as exc:  # noqa: BLE001 - the window still opens, without pre-fill
+                message = str(exc) or type(exc).__name__
+            try:
+                # top-level on purpose (no Qt parent): the window must outlive a rebuilt panel and is closed by release()
+                self.labeling_window = LabelingWindow(
+                    self.workspace.project, items, predictor, model_message=message
+                )
+            except Exception as exc:  # noqa: BLE001 - never let an exception escape the click
+                skipped.append(f"Could not open the labeling window: {exc}")
+                self.status_label.setText("; ".join(skipped))
+                return
+            self.status_label.setText("; ".join(skipped))
+        finally:
+            QApplication.restoreOverrideCursor()
         self.labeling_window.show()
+
+    def _openable_items(self) -> tuple[list[tuple[str, int]], list[str]]:
+        """The (video, frame) items whose video opens, and a 'Skipped <video>: <reason>' line for each that does not."""
+        project = self.workspace.project
+        items, skipped, bad = [], [], set()
+        for video, frame in self._label_items():
+            if video in bad:
+                continue
+            if not any(v == video for v, _ in items):
+                try:
+                    project.open_video(video).close()
+                except Exception as exc:  # noqa: BLE001 - missing file, unreadable video ...
+                    bad.add(video)
+                    skipped.append(f"Skipped {video}: {exc}")
+                    continue
+            items.append((video, frame))
+        return items, skipped
 
     def release(self) -> None:
         window = self.labeling_window

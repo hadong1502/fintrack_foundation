@@ -9,6 +9,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -34,6 +35,13 @@ from fintrack.ui.label_view import LabelView
 
 EYE_WARNING = "Eye sides look swapped: with the head pointing left, eye_left should be the lower eye."
 _NOT_VISIBLE = " (not visible)"
+LEGEND = (
+    "Click place · Drag move · X not visible · Enter accept · ←/→ or A/D frame · ↑/↓ keypoint · "
+    "T original · +/−/0 zoom · Ctrl+S save"
+)
+STATE_LABELED = "labeled"
+STATE_PREDICTION = "prediction only — press Enter to accept"
+STATE_EMPTY = "no labels"
 
 
 @dataclass
@@ -43,6 +51,8 @@ class _Work:
     xy: np.ndarray
     edited: bool = False
     hidden: set[str] = field(default_factory=set)  # keypoints deliberately marked not visible
+    source: str = "empty"  # "saved" (from disk or written), "prediction" or "empty"
+    note: str | None = None  # why this frame's prediction failed
 
 
 class LabelingWindow(QWidget):
@@ -72,7 +82,8 @@ class LabelingWindow(QWidget):
         self._work: dict[int, _Work] = {}
         self._saved: dict[str, dict[int, Pose]] = {}  # video -> labels on disk (merged into on save)
         self._sources: dict[str, object] = {}
-        self._recipes: dict[str, object] = {}
+        self._frame_recipe = None  # the recipe the shown frame was built with
+        self._frame_error: str | None = None  # why the current item's frame cannot be shown
         self._shown = False
         self._backgrounds: dict[str, np.ndarray] = {}
         self._save_error: str | None = None
@@ -95,6 +106,15 @@ class LabelingWindow(QWidget):
         self.swap_eyes_button.setFocusPolicy(Qt.NoFocus)
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
+        self.legend_label = QLabel(LEGEND)
+        self.legend_label.setWordWrap(True)
+        self.prev_button = QPushButton("Previous")
+        self.next_button = QPushButton("Next")
+        self.original_button = QPushButton("Show original")
+        self.original_button.setCheckable(True)
+        self.accept_button = QPushButton("Accept frame")
+        for b in (self.prev_button, self.next_button, self.original_button, self.accept_button):
+            b.setFocusPolicy(Qt.NoFocus)
 
         side = QVBoxLayout()
         side.addWidget(self.keypoint_list, 1)
@@ -103,15 +123,24 @@ class LabelingWindow(QWidget):
         body = QHBoxLayout()
         body.addWidget(self.view, 1)
         body.addLayout(side)
+        buttons = QHBoxLayout()
+        for b in (self.prev_button, self.next_button, self.original_button, self.accept_button):
+            buttons.addWidget(b)
         layout = QVBoxLayout(self)
         layout.addWidget(self.status_label)
         layout.addLayout(body, 1)
+        layout.addLayout(buttons)
+        layout.addWidget(self.legend_label)
 
         self.view.pointPlaced.connect(self._on_placed)
         self.view.pointMoved.connect(self._on_moved)
         self.view.pointSelected.connect(self._select)
         self.keypoint_list.itemClicked.connect(lambda row: self._select(row.data(Qt.ItemDataRole.UserRole)))
         self.swap_eyes_button.clicked.connect(self.swap_eyes)
+        self.prev_button.clicked.connect(lambda: self.go_to(self.index - 1))
+        self.next_button.clicked.connect(lambda: self.go_to(self.index + 1))
+        self.original_button.clicked.connect(self.toggle_original)
+        self.accept_button.clicked.connect(self.accept_frame)
         self.view.setFocus()
         self.go_to(0)
 
@@ -122,20 +151,23 @@ class LabelingWindow(QWidget):
             video, frame = self.items[self.index]
             saved = self._saved_labels(video).get(frame)
             if saved is not None:
-                work = _Work(xy=saved.xy.copy(), hidden={n for n, v in zip(KEYPOINTS, saved.visible) if not v})
+                work = _Work(
+                    xy=saved.xy.copy(), hidden={n for n, v in zip(KEYPOINTS, saved.visible) if not v}, source="saved"
+                )
+            elif self._frame_error:
+                work = _Work(xy=Pose.empty().xy.copy())  # nothing to predict on a frame that cannot be read
             else:
-                work = _Work(xy=self._predicted_xy(video, frame))
+                work = self._predicted_work(video, frame)
             self._work[self.index] = work
         return work
 
-    def _predicted_xy(self, video: str, frame: int) -> np.ndarray:
-        """The model's pose for the adjusted frame in original pixels; all-NaN (and a message) when it cannot run."""
-        empty = Pose.empty().xy.copy()
+    def _predicted_work(self, video: str, frame: int) -> _Work:
+        """The model's pose for the adjusted frame in original pixels; empty (with a note) when it cannot run."""
         if self.predictor is None:
-            return empty
+            return _Work(xy=Pose.empty().xy.copy())
         try:
             source = self._source(video)
-            recipe = self._recipe(video)
+            recipe = self._frame_recipe or self.project.recipe(video)
             background = None
             if recipe.motion_view:
                 if video not in self._backgrounds:
@@ -146,10 +178,9 @@ class LabelingWindow(QWidget):
                 [adjusted], return_scoremaps=self.tail_chain, offset=crop_offset(recipe)
             )
             pose = tail_chain_search(prediction.scoremaps) if self.tail_chain else prediction.pose
-            return np.array(pose.xy, float)
+            return _Work(xy=np.array(pose.xy, float), source="prediction")
         except Exception as exc:  # noqa: BLE001 - any model problem leaves the frame empty, with a message
-            self.model_message = str(exc) or type(exc).__name__
-            return empty
+            return _Work(xy=Pose.empty().xy.copy(), note=str(exc) or type(exc).__name__)
 
     def _source(self, video: str):
         if video not in self._sources:
@@ -164,33 +195,37 @@ class LabelingWindow(QWidget):
     def pose(self) -> Pose:
         return Pose(xy=self._current().xy.copy())
 
-    def _recipe(self, video: str):
-        if video not in self._recipes:
-            self._recipes[video] = self.project.recipe(video)
-        return self._recipes[video]
-
     def _origin(self) -> tuple[float, float]:
         if self.showing_original:
             return (0.0, 0.0)
-        video, _ = self.items[self.index]
-        return tuple(float(v) for v in crop_offset(self._recipe(video)))
+        if self._frame_recipe is None:
+            return (0.0, 0.0)
+        return tuple(float(v) for v in crop_offset(self._frame_recipe))
 
     # -- display ---------------------------------------------------------------------------------------------
     def _refresh_frame(self) -> None:
+        """Shows the current item's frame (the recipe is read afresh); on failure shows a message instead."""
         video, frame = self.items[self.index]
-        source = self._source(video)
-        self.view.original_size = (int(source.width), int(source.height))
-        raw = source.frame(frame)
-        if self.showing_original:
-            self.view.set_frame(raw)
-        else:
-            recipe = self._recipe(video)
-            background = None
-            if recipe.motion_view:
-                if video not in self._backgrounds:
-                    self._backgrounds[video] = self.project.background(video)
-                background = self._backgrounds[video]
-            self.view.set_frame(apply_recipe(raw, recipe, background))
+        self._frame_error = None
+        try:
+            source = self._source(video)
+            self.view.original_size = (int(source.width), int(source.height))
+            raw = source.frame(frame)
+            self._frame_recipe = self.project.recipe(video)
+            if self.showing_original:
+                self.view.set_frame(raw)
+            else:
+                recipe = self._frame_recipe
+                background = None
+                if recipe.motion_view:
+                    if video not in self._backgrounds:
+                        self._backgrounds[video] = self.project.background(video)
+                    background = self._backgrounds[video]
+                self.view.set_frame(apply_recipe(raw, recipe, background))
+        except Exception as exc:  # noqa: BLE001 - VideoError, a bad frame index, a decoding problem ...
+            self._frame_error = f"Cannot show {video} frame {frame}: {exc}"
+            self._frame_recipe = None
+            self.view.show_message(self._frame_error)
 
     def _refresh(self) -> None:
         work = self._current()
@@ -211,11 +246,23 @@ class LabelingWindow(QWidget):
         self.swap_eyes_button.setVisible(swapped)
         video, frame = self.items[self.index]
         text = f"{video} frame {frame} ({self.index + 1}/{len(self.items)})"
-        if self.model_message:
-            text += f"\nNo model prediction: {self.model_message}"
+        if self._frame_error:
+            text += f"\n{self._frame_error}"
+        else:
+            text += f" - {self._state(work)}"
+        reason = self.model_message or work.note
+        if reason and not self._frame_error:
+            text += f"\nNo model prediction: {reason}"
         if self._save_error:
             text += f"\n{self._save_error}"
         self.status_label.setText(text)
+
+    def _state(self, work: _Work) -> str:
+        if work.edited or work.source == "saved":
+            return STATE_LABELED
+        if work.source == "prediction" and np.isfinite(work.xy).any():
+            return STATE_PREDICTION
+        return STATE_EMPTY
 
     # -- navigation ------------------------------------------------------------------------------------------
     def go_to(self, index: int) -> None:
@@ -225,10 +272,10 @@ class LabelingWindow(QWidget):
             self._save_video(self.items[self.index][0])  # on failure: message in the status line, navigation goes on
         self.index = index
         self._shown = True
+        self._refresh_frame()
         work = self._current()
         missing = [n for i, n in enumerate(KEYPOINTS) if np.isnan(work.xy[i]).any()]
         self.selected = missing[0] if missing else KEYPOINTS[0]
-        self._refresh_frame()
         self._refresh()
 
     def _select(self, name: str | None) -> None:
@@ -248,11 +295,15 @@ class LabelingWindow(QWidget):
 
     # -- editing ---------------------------------------------------------------------------------------------
     def _on_placed(self, name: str, x: float, y: float) -> None:
+        if self._frame_error:
+            return
         self._set_point(name, x, y)
         self.selected = self._next_after(name)
         self._refresh()
 
     def _on_moved(self, name: str, x: float, y: float) -> None:
+        if self._frame_error:
+            return
         self._set_point(name, x, y)
         self._refresh()
 
@@ -263,7 +314,7 @@ class LabelingWindow(QWidget):
         work.edited = True
 
     def mark_not_visible(self) -> None:
-        if self.selected is None:
+        if self.selected is None or self._frame_error:
             return
         work = self._current()
         work.xy[KEYPOINTS.index(self.selected)] = np.nan
@@ -273,6 +324,8 @@ class LabelingWindow(QWidget):
         self._refresh()
 
     def swap_eyes(self) -> None:
+        if self._frame_error:
+            return
         work = self._current()
         work.xy[[0, 1]] = work.xy[[1, 0]]
         if (KEYPOINTS[0] in work.hidden) != (KEYPOINTS[1] in work.hidden):
@@ -283,11 +336,13 @@ class LabelingWindow(QWidget):
     def accept_frame(self) -> None:
         """Marks the shown frame labeled as it is (pre-filled points included); nothing to accept on an empty frame."""
         work = self._current()
-        if np.isfinite(work.xy).any():
+        if not self._frame_error and np.isfinite(work.xy).any():
             work.edited = True
+            self._refresh()
 
     def toggle_original(self) -> None:
         self.showing_original = not self.showing_original
+        self.original_button.setChecked(self.showing_original)
         self._refresh_frame()
         self._refresh()
 
@@ -336,15 +391,19 @@ class LabelingWindow(QWidget):
             return True  # never save an unedited video: an empty label set would delete its folder
         merged = dict(self._saved_labels(video))
         merged.update(edited)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.project.save_labels(video, merged)
         except Exception as exc:  # noqa: BLE001 - shown in the status line; edits stay in memory for the next save
             self._save_error = f"Could not save labels: {exc}"
             return False
+        finally:
+            QApplication.restoreOverrideCursor()
         self._saved[video] = merged
         for i, w in self._work.items():
-            if self.items[i][0] == video:
+            if self.items[i][0] == video and w.edited:
                 w.edited = False
+                w.source = "saved"
         return True
 
     def save(self) -> bool:
