@@ -14,13 +14,26 @@ from fintrack.core import (
     ModelLibrary,
     Predictor,
     VideoError,
+    auto_adjust,
     crop_offset,
     demo_run,
 )
 from fintrack.ui.pose_overlay import PoseOverlay
 
+AUTO_FRAMES = 3  # random frames per Auto-adjust run: 6 recipes x 3 frames = 18 predicted frames
 LOADING_MSG = "Loading model…"
 NO_MODEL_MSG = "No model available: import or select one in the Models tab."
+
+
+class _Responsive:
+    """Predictor wrapper that lets the UI process events before every predict call (one per recipe)."""
+
+    def __init__(self, predictor: Predictor):
+        self._predictor = predictor
+
+    def predict(self, *args, **kwargs):
+        QApplication.processEvents()
+        return self._predictor.predict(*args, **kwargs)
 
 
 class DemoPanel(QWidget):
@@ -39,6 +52,8 @@ class DemoPanel(QWidget):
     ):
         super().__init__(parent)
         self.workspace = workspace
+        if getattr(workspace, "demo_panel", None) is None:
+            workspace.demo_panel = self  # the workspace keeps the panel (and its predictors) alive and releases them
         self.library = library
         self.device = device
         self._factory = predictor_factory
@@ -56,6 +71,7 @@ class DemoPanel(QWidget):
         layout.addWidget(self.status_label)
 
         self.demo_button.clicked.connect(self.run_demo)
+        workspace.recipe_panel.auto_button.clicked.connect(self.run_auto)
         self.model_box.currentIndexChanged.connect(self.clear)
         workspace.player.frameChanged.connect(self.clear)
         workspace.videos.currentVideoChanged.connect(self.clear)
@@ -96,6 +112,7 @@ class DemoPanel(QWidget):
         else:
             message = ""
         self.demo_button.setEnabled(not message and not self._busy)
+        self.workspace.recipe_panel.auto_button.setEnabled(not message and not self._busy)
         if not self._busy:
             self.status_label.setText(message)
 
@@ -165,3 +182,45 @@ class DemoPanel(QWidget):
         like = pose.likelihood
         mean = float(np.mean(like)) if like is not None and len(like) else float("nan")
         self.status_label.setText(f"Demo: frame {frame}, mean likelihood {mean:.2f}")
+
+    def run_auto(self) -> None:
+        """Auto-adjust the current video with the selected model and preview the result for accept or cancel."""
+        ws = self.workspace
+        name = self.model_box.currentText()
+        if self._busy or ws.current_source() is None or not name:
+            self._update_state()
+            return
+        self._busy = True
+        self.demo_button.setEnabled(False)
+        ws.recipe_panel.auto_button.setEnabled(False)
+        try:
+            self._auto(name)
+        finally:
+            text = self.status_label.text()
+            self._busy = False
+            self._update_state()
+            if text != LOADING_MSG:
+                self.status_label.setText(text)
+
+    def _auto(self, name: str) -> None:
+        ws = self.workspace
+        try:
+            predictor = self._predictor(name)
+        except Exception as exc:
+            self.status_label.setText(f"Could not load model {name!r}: {exc}")
+            return
+        source, video_id = ws.current_source(), ws.videos.current_id()
+        if source is None or video_id is None or name != self.model_box.currentText():
+            return
+        self.status_label.setText("Auto-adjusting…")
+        QApplication.processEvents()
+        try:
+            recipe = auto_adjust(source, _Responsive(predictor), n_frames=AUTO_FRAMES)
+        except Exception as exc:
+            self.status_label.setText(f"Auto-adjust failed: {exc}")
+            return
+        if ws.current_source() is not source or ws.videos.current_id() != video_id:
+            self.status_label.setText("")  # the video changed during the run: drop the stale suggestion
+            return
+        ws.recipe_panel.preview_recipe(recipe)
+        self.status_label.setText("Auto-adjust: previewing the best recipe. Accept or cancel.")

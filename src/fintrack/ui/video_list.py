@@ -205,7 +205,11 @@ class VideoListWidget(QWidget):
     def current_id(self) -> str | None:
         return self._current
 
-    def set_current(self, video_id: str) -> None:
+    def set_current(self, video_id: str | None) -> None:
+        """Select a video; None clears the selection."""
+        if video_id is None:
+            self.tree.setCurrentItem(None)
+            return
         item = self._item(video_id)
         if item is not None:
             self.tree.setCurrentItem(item)

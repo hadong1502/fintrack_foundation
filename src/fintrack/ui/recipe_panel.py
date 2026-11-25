@@ -45,6 +45,12 @@ class RecipePanel(QWidget):
         self.crop_h = self._spin(1)
         self.reset_button = QPushButton("Reset")
         self.apply_ticked_button = QPushButton("Apply to ticked videos")
+        # Auto-adjust (ticket #8): the model-dependent run lives in DemoPanel, which owns the predictors and
+        # enables auto_button; accept/cancel are enabled only while a suggestion is being previewed.
+        self.auto_button = QPushButton("Auto-adjust")
+        self.auto_accept_button = QPushButton("Accept")
+        self.auto_cancel_button = QPushButton("Cancel")
+        self._preview: AdjustmentRecipe | None = None
 
         form = QFormLayout()
         self._value_labels: list[tuple[QSlider, QLabel, float]] = []
@@ -75,6 +81,10 @@ class RecipePanel(QWidget):
         layout.addLayout(crop_row)
         layout.addWidget(self.reset_button)
         layout.addWidget(self.apply_ticked_button)
+        auto_row = QHBoxLayout()
+        for w in (self.auto_button, self.auto_accept_button, self.auto_cancel_button):
+            auto_row.addWidget(w)
+        layout.addLayout(auto_row)
 
         for slider in (self.brightness_slider, self.contrast_slider, self.gamma_slider, self.clahe_slider):
             slider.valueChanged.connect(self._on_control_changed)
@@ -83,6 +93,10 @@ class RecipePanel(QWidget):
         for spin in (self.crop_x, self.crop_y, self.crop_w, self.crop_h):
             spin.valueChanged.connect(self._on_control_changed)
         self.reset_button.clicked.connect(lambda: self.set_recipe(AdjustmentRecipe()))
+        self.auto_accept_button.clicked.connect(self.accept_preview)
+        self.auto_cancel_button.clicked.connect(self.cancel_preview)
+        self.auto_button.setEnabled(False)
+        self._update_preview_buttons()
 
         self._update_value_labels()
         self.set_video(None)
@@ -135,6 +149,8 @@ class RecipePanel(QWidget):
     def set_video(self, video_id: str | None) -> None:
         """Load project.recipe(id) into the controls; None disables them."""
         self._video_id = video_id
+        self._preview = None
+        self._update_preview_buttons()
         for w in self._controls():
             w.setEnabled(video_id is not None)
         if video_id is None:
@@ -169,7 +185,40 @@ class RecipePanel(QWidget):
         self._load(recipe)
         self._on_control_changed()
 
+    def _update_preview_buttons(self) -> None:
+        on = self._preview is not None
+        self.auto_accept_button.setEnabled(on)
+        self.auto_cancel_button.setEnabled(on)
+
+    def preview_recipe(self, recipe: AdjustmentRecipe) -> None:
+        """Show `recipe` in the controls and announce it, without saving it to the project, until accepted or cancelled."""
+        if self._video_id is None:
+            return
+        self._load(recipe)
+        self._preview = recipe
+        self._update_preview_buttons()
+        self.recipeChanged.emit(self.recipe())
+
+    def accept_preview(self) -> None:
+        if self._preview is not None:
+            self._preview = None
+            self._update_preview_buttons()
+            self._on_control_changed()  # saves the shown recipe
+
+    def cancel_preview(self) -> None:
+        """Back to the project's recipe for this video."""
+        if self._preview is None:
+            return
+        self._preview = None
+        self._update_preview_buttons()
+        if self._video_id is not None:
+            self._load(self._project.recipe(self._video_id))
+        self.recipeChanged.emit(self.recipe())
+
     def _on_control_changed(self, *_args) -> None:
+        if self._preview is not None:  # an edit during a preview keeps the edited recipe
+            self._preview = None
+            self._update_preview_buttons()
         self._update_value_labels()
         recipe = self.recipe()
         if self._video_id is not None and recipe != self._project.recipe(self._video_id):
