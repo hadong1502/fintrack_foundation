@@ -129,10 +129,10 @@ def test_remove_video_drops_entry_and_its_section_data(tmp_path):
     folder = tmp_path / "proj"
     p = Project.create(folder)
     vid = p.add_videos([a])[0]
-    p._section("x")["vid"] = 1
+    p._section("x")[vid] = 1
     p._changed()
     p.remove_video(vid)
-    assert "vid" not in Project.open(folder)._section("x")
+    assert vid not in Project.open(folder)._section("x")
 
 
 def test_unknown_section_preserved_on_save(tmp_path):
