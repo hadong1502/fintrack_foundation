@@ -165,3 +165,42 @@ def test_real_model_small_run_returns_spaced_frames_per_video(tmp_path, base_inf
     with VideoSource(write_avi(tmp_path / "m.avi", n=15)) as clip:
         out = auto_select({"m": clip}, {"m": AdjustmentRecipe()}, 2, Predictor(base_info, "cpu"), min_spacing=5, seed=0)
     assert (len(out["m"]), _gaps_ok(out["m"], 5)) == (2, True)
+
+
+# --- fix round 1: balanced halves, bounded cost, spacing against the existing selection ---
+
+
+def _tight_predictor():
+    """Likelihood 0.05 on frames = 3 (mod 10), 0.9 elsewhere: ten uncertain frames, 10 apart."""
+
+    def poses(frame):
+        lik = 0.05 if int(frame[0, 0]) % 10 == 3 else 0.9
+        return Pose(xy=np.full((N, 2), 10.0), likelihood=np.full(N, lik))
+
+    return FakePredictor(poses)
+
+
+def test_short_clip_keeps_both_uncertainty_and_variety_picks(tmp_path):
+    with VideoSource(_clip(tmp_path / "t.avi", n=100)) as clip:  # only 13 frames fit at spacing 8
+        out = auto_select({"t": clip}, {"t": AdjustmentRecipe()}, 20, _tight_predictor(), min_spacing=8, seed=0)["t"]
+    uncertain = [f for f in out if f % 10 == 3]
+    variety = [f for f in out if f % 10 != 3]
+    assert len(out) >= 9 and 5 <= len(uncertain) <= 7 and len(variety) >= 3 and _gaps_ok(out, 8)
+
+
+def test_long_video_scores_a_bounded_number_of_frames(tmp_path):
+    predictor = _predictor(set())
+    with VideoSource(write_avi(tmp_path / "long.avi", n=2000)) as clip:
+        out = auto_select({"v": clip}, {"v": AdjustmentRecipe()}, 20, predictor, seed=0)["v"]
+    sent = sum(len(frames) for frames, _, _ in predictor.calls)
+    assert 0 < sent <= 200 and len(out) == 20
+
+
+def test_proposals_keep_min_spacing_from_the_existing_selection(videos, recipes):
+    out = auto_select(videos, recipes, 8, None, selected={"a": [50]}, seed=0)["a"]
+    assert all(abs(f - 50) >= 10 for f in out) and len(out) == 8
+
+
+def test_uncertain_frames_near_the_existing_selection_are_skipped(videos, recipes):
+    out = auto_select(videos, recipes, 8, _predictor({45, 52, 100}), selected={"a": [50]}, seed=0)["a"]
+    assert 100 in out and not {45, 52} & set(out) and all(abs(f - 50) >= 10 for f in out)
