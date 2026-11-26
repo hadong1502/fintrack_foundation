@@ -77,6 +77,7 @@ from fintrack.core.models import (
 from fintrack.core.predictor import Predictor, batch_size_for
 from fintrack.core.project import PROJECT_FILE, PROJECT_SCHEMA_VERSION, Project, VideoEntry
 from fintrack.core.recipe import AdjustmentRecipe, apply_recipe, compute_background, crop_offset
+from fintrack.core.settings import AppSettings, load_settings, save_settings, settings_path
 from fintrack.core.tailchain import (
     MIN_RADIUS_CELLS,
     SEGMENT_PER_HEAD,
@@ -127,4 +128,6 @@ __all__ = [
     "FineTuneSettings", "FineTuneResult", "fine_tune", "FineTunePlan", "plan_fine_tune", "heldout_split",
     "mean_pixel_error", "PRESET_EPOCHS", "LEARNING_RATE", "FINAL_LEARNING_RATE", "SECONDS_PER_IMAGE",
     "FIXED_OVERHEAD_S", "SPLIT_SEED",
+    # settings
+    "AppSettings", "settings_path", "load_settings", "save_settings",
 ]
