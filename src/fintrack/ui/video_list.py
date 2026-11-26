@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from fintrack.core import VIDEO_EXTENSIONS, Project, VideoError
+from fintrack.ui.status import SAVE_ERRORS, show_status
 
 COLUMNS = ("Video", "Frames", "FPS", "Size", "Status")
 _ID_ROLE = Qt.ItemDataRole.UserRole
@@ -107,6 +108,11 @@ class VideoListWidget(QWidget):
         if self._current != previous:
             self.currentVideoChanged.emit(self._current)
 
+    def _save_failed(self, exc: Exception) -> None:
+        message = f"Could not save the project: {exc}"
+        self._warn(message)
+        show_status(self, message)
+
     def _warn(self, text: str) -> None:
         self.warning_label.setText(text)
         self.warning_label.setVisible(bool(text))
@@ -129,6 +135,9 @@ class VideoListWidget(QWidget):
         except VideoError as exc:
             self._warn(str(exc))
             return []
+        except SAVE_ERRORS as exc:
+            self._save_failed(exc)
+            ids = []
         self.refresh()
         self.videosChanged.emit()
         return ids
@@ -139,6 +148,8 @@ class VideoListWidget(QWidget):
         except VideoError as exc:
             self._warn(str(exc))
             return
+        except SAVE_ERRORS as exc:
+            self._save_failed(exc)
         self.refresh()
         if self._current == video_id:  # let the workspace reopen the now-present video
             self.currentVideoChanged.emit(video_id)
@@ -146,7 +157,11 @@ class VideoListWidget(QWidget):
 
     def remove(self, video_ids: Sequence[str]) -> None:
         for vid in video_ids:
-            self.project.remove_video(vid)
+            try:
+                self.project.remove_video(vid)
+            except SAVE_ERRORS as exc:
+                self._save_failed(exc)
+                break
         self.refresh()
         self.videosChanged.emit()
 

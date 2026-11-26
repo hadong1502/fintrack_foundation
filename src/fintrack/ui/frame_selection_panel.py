@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from fintrack.core import ModelInfo, Predictor, VideoError, auto_select
 from fintrack.ui.labeling_window import LabelingWindow
 from fintrack.ui.review_grid import ReviewGrid
+from fintrack.ui.status import SAVE_ERRORS, show_status
 
 DEFAULT_FRAMES_PER_VIDEO = 20
 _FRAME_ROLE = Qt.ItemDataRole.UserRole
@@ -128,7 +129,10 @@ class FrameSelectionPanel(QWidget):
         video_id = self._video_id()
         if video_id is None:
             return
-        self.workspace.project.add_frames(video_id, [self.workspace.player.current_frame], "manual")
+        try:
+            self.workspace.project.add_frames(video_id, [self.workspace.player.current_frame], "manual")
+        except SAVE_ERRORS as exc:
+            self._save_failed(exc)
         self.refresh()
 
     def remove_selected(self) -> None:
@@ -139,8 +143,17 @@ class FrameSelectionPanel(QWidget):
         if not drop:
             return
         project = self.workspace.project
-        project.set_frame_selection(video_id, [f for f in project.frame_selection(video_id) if f not in drop])
+        try:
+            project.set_frame_selection(video_id, [f for f in project.frame_selection(video_id) if f not in drop])
+        except SAVE_ERRORS as exc:
+            self._save_failed(exc)
+            return
         self.refresh()
+
+    def _save_failed(self, exc: Exception) -> None:
+        message = f"Could not save the frame selection: {exc}"
+        self.status_label.setText(message)
+        show_status(self, message)
 
     def open_labeling(self) -> None:
         """Opens the labeling window over every selected frame. Saves nothing itself. An open window is closed first

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from fintrack.core import AdjustmentRecipe, Project
+from fintrack.ui.status import SAVE_ERRORS, show_status
 
 _MAX_PIXELS = 100_000
 
@@ -222,9 +223,15 @@ class RecipePanel(QWidget):
         self._update_value_labels()
         recipe = self.recipe()
         if self._video_id is not None and recipe != self._project.recipe(self._video_id):
-            self._project.set_recipe([self._video_id], recipe)
+            try:
+                self._project.set_recipe([self._video_id], recipe)
+            except SAVE_ERRORS as exc:  # shown; the controls keep the new value
+                show_status(self, f"Could not save the recipe: {exc}")
         self.recipeChanged.emit(recipe)
 
     def apply_to(self, video_ids: Iterable[str]) -> None:
-        """project.set_recipe(ids, self.recipe())."""
-        self._project.set_recipe(video_ids, self.recipe())
+        """project.set_recipe(ids, self.recipe()); a save error is shown in the status bar."""
+        try:
+            self._project.set_recipe(video_ids, self.recipe())
+        except SAVE_ERRORS as exc:
+            show_status(self, f"Could not save the recipe: {exc}")

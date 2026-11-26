@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from fintrack.core import DEFAULT_MAX_SPEED, DEMO_WINDOW, AnnotationSettings, FilterSettings, Project
+from fintrack.ui.status import SAVE_ERRORS, show_status
 
 DEFAULT_CUTOFF = 0.6
 
@@ -95,5 +96,8 @@ class FilterPanel(QWidget):
     def _changed(self, *_args) -> None:
         self._sync_enabled()
         settings = self.settings()
-        self.project.set_annotation_settings(settings)
+        try:
+            self.project.set_annotation_settings(settings)
+        except SAVE_ERRORS as exc:  # shown; the demo still uses the new settings
+            show_status(self, f"Could not save the annotation settings: {exc}")
         self.settingsChanged.emit(settings)

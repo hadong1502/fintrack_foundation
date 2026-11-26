@@ -18,6 +18,7 @@ from fintrack.core import DeviceInfo, ModelLibrary
 from fintrack.core.annotate import output_paths, run_annotation, split_progress
 from fintrack.core.errors import JobBusyError
 from fintrack.core.jobs import JobRunner, JobStatus
+from fintrack.ui.status import SAVE_ERRORS, show_status
 
 JOB_NAME = "Annotation run"
 _POLL_MS = 100
@@ -108,11 +109,14 @@ class RunPanel(QWidget):
 
     def _save_options(self, *_args) -> None:
         project = self.workspace.project
-        project.set_annotation_settings(replace(
-            project.annotation_settings(),
-            labeled_video=self.labeled_video_box.isChecked(),
-            quality_report=self.quality_report_box.isChecked(),
-        ))
+        try:
+            project.set_annotation_settings(replace(
+                project.annotation_settings(),
+                labeled_video=self.labeled_video_box.isChecked(),
+                quality_report=self.quality_report_box.isChecked(),
+            ))
+        except SAVE_ERRORS as exc:
+            show_status(self, f"Could not save the run options: {exc}")
 
     def _update_state(self, *_args) -> None:
         if self._active:
