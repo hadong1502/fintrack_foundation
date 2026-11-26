@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import fields, replace
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
@@ -52,6 +53,7 @@ class RecipePanel(QWidget):
         self.auto_accept_button = QPushButton("Accept")
         self.auto_cancel_button = QPushButton("Cancel")
         self._preview: AdjustmentRecipe | None = None
+        self._baseline = AdjustmentRecipe()  # what the controls showed before the user's latest change
 
         form = QFormLayout()
         self._value_labels: list[tuple[QSlider, QLabel, float]] = []
@@ -158,6 +160,7 @@ class RecipePanel(QWidget):
             return
         recipe = self._project.recipe(video_id)
         self._load(recipe)
+        self._baseline = self.recipe()
         if recipe.crop is None:  # offer the full frame as the starting crop
             entry = self._project.video(video_id)
             blockers = [QSignalBlocker(w) for w in (self.crop_x, self.crop_y, self.crop_w, self.crop_h)]
@@ -182,9 +185,28 @@ class RecipePanel(QWidget):
         )
 
     def set_recipe(self, recipe: AdjustmentRecipe) -> None:
-        """Update the controls, save for the current video, emit recipeChanged."""
+        """Update the controls, save the whole recipe for the current video, emit recipeChanged."""
         self._load(recipe)
-        self._on_control_changed()
+        self._on_control_changed(whole=True)
+
+    def reload(self) -> None:
+        """Show the project's recipe for the current video again (another panel may have changed it); emits
+        recipeChanged when the shown recipe changes. Does nothing while a suggestion is previewed."""
+        if self._video_id is None or self._preview is not None:
+            return
+        try:
+            recipe = self._project.recipe(self._video_id)
+        except KeyError:  # the video was removed elsewhere; the workspace handles that
+            return
+        before = self.recipe()
+        self._load(recipe)
+        self._baseline = self.recipe()
+        if self._baseline != before:
+            self.recipeChanged.emit(self._baseline)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.reload()  # its tab is shown again: the other tab may have changed this video's recipe
 
     def _update_preview_buttons(self) -> None:
         on = self._preview is not None
@@ -214,19 +236,35 @@ class RecipePanel(QWidget):
         self._update_preview_buttons()
         if self._video_id is not None:
             self._load(self._project.recipe(self._video_id))
+            self._baseline = self.recipe()
         self.recipeChanged.emit(self.recipe())
 
-    def _on_control_changed(self, *_args) -> None:
+    def _on_control_changed(self, *_args, whole: bool = False) -> None:
+        """Save the change for the current video: only the fields that differ from what the controls showed before,
+        written onto the project's current recipe (another tab may have saved other fields); `whole` saves all."""
         if self._preview is not None:  # an edit during a preview keeps the edited recipe
             self._preview = None
             self._update_preview_buttons()
         self._update_value_labels()
         recipe = self.recipe()
-        if self._video_id is not None and recipe != self._project.recipe(self._video_id):
+        if self._video_id is not None:
             try:
-                self._project.set_recipe([self._video_id], recipe)
+                current = self._project.recipe(self._video_id)
+                if not whole:
+                    changed = {
+                        f.name: getattr(recipe, f.name)
+                        for f in fields(AdjustmentRecipe)
+                        if getattr(recipe, f.name) != getattr(self._baseline, f.name)
+                    }
+                    recipe = replace(current, **changed)
+                if recipe != current:
+                    self._project.set_recipe([self._video_id], recipe)
             except SAVE_ERRORS as exc:  # shown; the controls keep the new value
                 show_status(self, f"Could not save the recipe: {exc}")
+            if recipe != self.recipe():
+                self._load(recipe)  # fields saved from the other tab show here too
+                recipe = self.recipe()
+        self._baseline = recipe
         self.recipeChanged.emit(recipe)
 
     def apply_to(self, video_ids: Iterable[str]) -> None:
