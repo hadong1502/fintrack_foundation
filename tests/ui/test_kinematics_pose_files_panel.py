@@ -164,7 +164,7 @@ def test_external_file_added_is_unticked_without_window_or_cutoff(qtbot, tmp_pat
 def test_file_missing_a_keypoint_is_not_added(qtbot, tmp_path):
     panel = _panel(qtbot, Project.create(tmp_path / "p"))
     (tmp_path / "ext").mkdir()
-    bad = write_dlc(tmp_path / "ext" / "bad.h5", drop=("p_t9",))
+    bad = write_dlc(tmp_path / "ext" / "bad.h5", drop=("tail9",))
     panel.add_files([bad])
     assert panel.entries() == []
 
@@ -172,15 +172,15 @@ def test_file_missing_a_keypoint_is_not_added(qtbot, tmp_path):
 def test_file_missing_a_keypoint_shows_the_keypoint_in_the_error_label(qtbot, tmp_path):
     panel = _panel(qtbot, Project.create(tmp_path / "p"))
     (tmp_path / "ext").mkdir()
-    bad = write_dlc(tmp_path / "ext" / "bad.h5", drop=("p_t9",))
+    bad = write_dlc(tmp_path / "ext" / "bad.h5", drop=("tail9",))
     panel.add_files([bad])
-    assert "p_t9" in panel.error_label.text()
+    assert "tail9" in panel.error_label.text()
 
 
 def test_a_valid_file_is_added_even_when_another_in_the_same_call_is_invalid(qtbot, tmp_path):
     panel = _panel(qtbot, Project.create(tmp_path / "p"))
     good = _write_ext(tmp_path, "good.csv")
-    bad = write_dlc(tmp_path / "ext" / "bad.h5", drop=("p_t9",))
+    bad = write_dlc(tmp_path / "ext" / "bad.h5", drop=("tail9",))
     panel.add_files([bad, good])
     assert [e.path for e in panel.entries()] == [good]
 

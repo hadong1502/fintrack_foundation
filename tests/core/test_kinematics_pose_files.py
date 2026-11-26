@@ -91,16 +91,16 @@ def test_dlc_file_frames(tmp_path):
 
 
 def test_file_missing_one_keypoint_names_it_in_the_error(tmp_path):
-    path = write_dlc(tmp_path / "dlc.h5", drop=("p_t9",))
-    with pytest.raises(PoseFileError, match="p_t9"):
+    path = write_dlc(tmp_path / "dlc.h5", drop=("tail9",))
+    with pytest.raises(PoseFileError, match="tail9"):
         read_pose_file(path)
 
 
 def test_file_missing_two_keypoints_names_both(tmp_path):
-    path = write_dlc(tmp_path / "dlc.csv", drop=("p_t8", "p_t9"))
+    path = write_dlc(tmp_path / "dlc.csv", drop=("tail8", "tail9"))
     with pytest.raises(PoseFileError) as exc:
         read_pose_file(path)
-    assert ("p_t8" in str(exc.value), "p_t9" in str(exc.value)) == (True, True)
+    assert ("tail8" in str(exc.value), "tail9" in str(exc.value)) == (True, True)
 
 
 def _multi_animal_table() -> pd.DataFrame:
