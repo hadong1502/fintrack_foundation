@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fintrack.core import ModelInfo, Predictor, VideoError, auto_select
+from fintrack.core import ModelInfo, Predictor, auto_select
 from fintrack.ui.labeling_window import LabelingWindow
 from fintrack.ui.review_grid import ReviewGrid
 from fintrack.ui.status import SAVE_ERRORS, show_status
@@ -284,38 +284,75 @@ class FrameSelectionPanel(QWidget):
             self._auto_busy = False
             self._update_auto_adjust()
 
+    def _auto_select_videos(self) -> list[str]:
+        """The ticked videos, in list order; the current video when none is ticked."""
+        ticked = self.workspace.videos.ticked_ids()
+        if ticked:
+            return list(ticked)
+        current = self._video_id()
+        return [] if current is None else [current]
+
     def run_auto_select(self) -> None:
-        video_id, ws = self._video_id(), self.workspace
-        if video_id is None:
+        """Auto-select N frames per video over the ticked videos (the current video when none is ticked); each video's
+        frames go to its own selection. A video that cannot be read is skipped with a message."""
+        ws = self.workspace
+        videos = self._auto_select_videos()
+        if self._video_id() is None or not videos:
             return
-        project, source = ws.project, ws.current_source()
+        project = ws.project
+        current = self._video_id()
         self.auto_button.setEnabled(False)
         self.status_label.setText("Selecting frames…")
         QApplication.processEvents()
         note = ""
+        added: list[tuple[str, int]] = []
+        problems: list[str] = []
         try:
             try:
                 predictor = self._predictor()
             except Exception as exc:  # the model could not load: fall back to variety only
                 predictor, note = None, f" (model unavailable, by variety only: {exc})"
-            recipe = ws.recipe_panel.recipe()
-            background = project.background(video_id) if recipe.motion_view else None
-            chosen = auto_select(
+            for k, video_id in enumerate(videos, 1):
+                self.status_label.setText(f"Selecting frames: {video_id} ({k}/{len(videos)})…")
+                QApplication.processEvents()
+                try:
+                    chosen = self._auto_select_one(video_id, predictor, video_id == current)
+                    project.add_frames(video_id, chosen, "auto")
+                except Exception as exc:  # noqa: BLE001 - missing or unreadable video, a save error ...
+                    problems.append(f"Skipped {video_id}: {exc}")
+                    continue
+                added.append((video_id, len(chosen)))
+            how = "by uncertainty and variety" if predictor is not None else "by variety"
+            if not added:
+                text = "No frames added."
+            elif len(videos) == 1:
+                text = f"Added {added[0][1]} frames {how}{note}."
+            else:
+                text = f"Added frames {how}{note}: " + ", ".join(f"{n} to {v}" for v, n in added) + "."
+            self.status_label.setText(" ".join([text, *problems]))
+        except Exception as exc:  # noqa: BLE001 - never raise out of the click
+            self.status_label.setText(f"Auto-select failed: {exc}")
+        finally:
+            self.refresh()
+
+    def _auto_select_one(self, video_id: str, predictor, is_current: bool) -> list[int]:
+        """auto_select on one video (seeded: the same video gives the same proposals), with the recipe shown for the
+        current video and the saved recipe for the others."""
+        project = self.workspace.project
+        recipe = self.workspace.recipe_panel.recipe() if is_current else project.recipe(video_id)
+        background = project.background(video_id) if recipe.motion_view else None
+        source = self.workspace.current_source() if is_current else project.open_video(video_id)
+        try:
+            return auto_select(
                 {video_id: source},
                 {video_id: recipe},
                 self.auto_box.value(),
                 predictor,
                 exclude={video_id: project.frame_selection(video_id)},
                 selected={video_id: project.frame_selection(video_id)},
-                seed=0,  # the same video gives the same proposals
+                seed=0,
                 backgrounds={video_id: background} if background is not None else None,
             )[video_id]
-            project.add_frames(video_id, chosen, "auto")
-            how = "by uncertainty and variety" if predictor is not None else "by variety"
-            self.status_label.setText(f"Added {len(chosen)} frames {how}{note}.")
-        except (VideoError, ValueError) as exc:
-            self.status_label.setText(f"Auto-select failed: {exc}")
-        except Exception as exc:
-            self.status_label.setText(f"Auto-select failed: {exc}")
         finally:
-            self.refresh()
+            if not is_current:
+                source.close()
