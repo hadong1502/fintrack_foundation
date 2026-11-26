@@ -35,6 +35,15 @@ def pose_table(track: PoseTrack, scorer: str) -> pandas.DataFrame:
     return pd.DataFrame(data.reshape(len(track.frames), -1), index=np.asarray(track.frames), columns=columns)
 
 
+def flags_table(track: PoseTrack, flags: np.ndarray) -> pandas.DataFrame:
+    """The flags file: index = frame number (as in pose_table), one 0/1 column per keypoint in KEYPOINTS order."""
+    import pandas as pd
+
+    data = np.asarray(flags, bool).astype(np.int8)
+    index = pd.Index(np.asarray(track.frames), name="frame")
+    return pd.DataFrame(data, index=index, columns=list(KEYPOINTS))
+
+
 def _draw_pose(
     img: np.ndarray, xy: np.ndarray, flagged: np.ndarray, radius: int | None = None, ring_radius: int | None = None
 ) -> None:

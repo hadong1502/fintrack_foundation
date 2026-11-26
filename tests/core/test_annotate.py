@@ -71,6 +71,7 @@ def test_output_paths_names():
         "json": out / "v_fintrack.json",
         "labeled": out / "v_fintrack_labeled.mp4",
         "quality": out / "v_fintrack_quality.html",
+        "flags": out / "v_fintrack_flags.csv",  # round 2 R2-1: output_paths gains key "flags"
     }
 
 

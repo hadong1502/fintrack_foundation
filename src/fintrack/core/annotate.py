@@ -14,7 +14,13 @@ import numpy as np
 
 import fintrack
 
-from fintrack.core.annotate_outputs import Cancelled, pose_table, write_labeled_video, write_quality_report
+from fintrack.core.annotate_outputs import (
+    Cancelled,
+    flags_table,
+    pose_table,
+    write_labeled_video,
+    write_quality_report,
+)
 from fintrack.core.filters import FilterSettings, apply_filters  # tests monkeypatch annotate.apply_filters
 from fintrack.core.predictor import batch_size_for
 from fintrack.core.recipe import apply_recipe, compute_background, crop_offset
@@ -91,7 +97,7 @@ def split_progress(fraction: float, n_videos: int) -> tuple[int, float]:
 
 
 def output_paths(videos: Sequence[str | os.PathLike], output_dir: str | os.PathLike) -> list[dict[str, Path]]:
-    """Per video the keys h5, csv, json, labeled, quality; repeated stems get _2, _3 ... in run order."""
+    """Per video the keys h5, csv, json, labeled, quality, flags; repeated stems get _2, _3 ... in run order."""
     out = Path(output_dir)
     used: set[str] = set()  # compared case-insensitively: Windows and macOS treat V and v as one file
     result = []
@@ -110,6 +116,7 @@ def output_paths(videos: Sequence[str | os.PathLike], output_dir: str | os.PathL
                 "json": out / f"{base}.json",
                 "labeled": out / f"{base}_labeled.mp4",
                 "quality": out / f"{base}_quality.html",
+                "flags": out / f"{base}_flags.csv",
             }
         )
     return result
@@ -125,11 +132,20 @@ def _filters_off(f: FilterSettings) -> bool:
     return f.likelihood_cutoff is None and f.max_speed is None
 
 
+def _flag_mode(f: FilterSettings) -> bool:
+    """A likelihood cut-off that flags (keeps) low points: the run writes a flags file."""
+    return f.likelihood_cutoff is not None and f.cutoff_action == "flag"
+
+
 def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progress, cancel, box, batch_size, device, scorer):
     """Annotate one video and return its output files. Raises _Cancelled. Temporary files are removed on any exit."""
     name = Path(path).name
+    flag_mode = _flag_mode(settings.filters)
     keys = ("h5", "csv", "json") + (("labeled",) if settings.labeled_video else ()) + (("quality",) if settings.quality_report else ())
-    _check_replaceable(paths, keys)  # fail before any inference when an old output is locked
+    keys += ("flags",) if flag_mode else ()
+    # an old flags file from an earlier flag-mode run would no longer match the new pose files: it goes too
+    stale = ("flags",) if not flag_mode and paths["flags"].exists() else ()
+    _check_replaceable(paths, keys + stale)  # fail before any inference when an old output is locked
 
     scale = 0.8 if settings.labeled_video else 1.0  # the labeled video takes the last 0.2 of the video
 
@@ -196,6 +212,14 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
         filtered = apply_filters(track, settings.filters)  # one call over the whole video
         track, flags = filtered.track, np.asarray(filtered.flags, dtype=bool)
     table = pose_table(track, scorer)
+    flag_record = None
+    if flag_mode:
+        flag_record = {
+            "file": paths["flags"].name,
+            "cutoff": settings.filters.likelihood_cutoff,
+            "flagged_points": int(flags.sum()),
+            "flagged_frames": int(flags.any(axis=1).sum()),
+        }
 
     dev = getattr(box.value, "device", None)
     record = {
@@ -212,6 +236,7 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
         "outputs": [paths[k].name for k in keys],
         "gap_filled_likelihood": GAP_FILLED_LIKELIHOOD,
         "unreadable_frames": unreadable,
+        "flags": flag_record,
     }
     parts = {k: paths[k].with_name(paths[k].name + ".part") for k in keys}
     if "labeled" in parts:  # OpenCV picks the container from the extension, so keep .mp4 last
@@ -235,7 +260,9 @@ def _annotate_one(index, n_videos, path, recipe, model, paths, settings, progres
         table.to_hdf(parts["h5"], key="df_with_missing", format="table", mode="w")
         table.to_csv(parts["csv"])
         parts["json"].write_text(json.dumps(record, indent=2), encoding="utf-8")
-        for k in keys:  # old results move aside first, so a failure can put them back
+        if flag_mode:
+            flags_table(track, flags).to_csv(parts["flags"])
+        for k in keys + stale:  # old results move aside first, so a failure can put them back
             if paths[k].exists():
                 old = _old_name(paths[k])
                 os.replace(paths[k], old)
@@ -305,7 +332,8 @@ def annotate_videos(
     predictor: Predictor | None = None,
     batch_size: int | None = None,
 ) -> list[VideoResult]:
-    """Writes <stem>_fintrack.h5/.csv/.json (+ optional _fintrack_labeled.mp4, _fintrack_quality.html).
+    """Writes <stem>_fintrack.h5/.csv/.json (+ optional _fintrack_labeled.mp4, _fintrack_quality.html; with a likelihood
+    cut-off in "flag" mode also _fintrack_flags.csv: 1 per flagged point).
 
     Every file is written as .part and renamed at the end; on failure or cancel none of a video's files remain.
     """

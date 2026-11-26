@@ -70,6 +70,24 @@ The **Settings** tab is stored per user (`%LOCALAPPDATA%\fintrack\settings.json`
 - **Default filters**: tail-chain search, likelihood cut-off, speed limit and gap fill that new projects start
   with. A project that already has its own filter settings keeps them.
 
+## Annotate outputs
+
+An annotation run writes, per video, into the output folder you choose:
+
+- `<video>_fintrack.h5` and `<video>_fintrack.csv`: the poses in the standard DeepLabCut single-animal format
+  (x, y, likelihood per keypoint; one row per frame, frame numbers start at 0).
+- `<video>_fintrack.json`: what produced them (model, adjustments, filter settings, date, fps, ...).
+- `<video>_fintrack_flags.csv`, only when the likelihood cut-off is on with the action **Flag**: one row per frame
+  (same frame numbers as the pose file) and one column per keypoint, `1` where that point is flagged (its likelihood
+  is below the cut-off, or a filter rejected or gap-filled it) and `0` otherwise. Flagged points keep their
+  positions in the pose file; the flags file tells you which ones to distrust. The `.json` records the cut-off and
+  how many points and frames were flagged under `"flags"` (`null` when no flags file was written). With the action
+  **Remove** the low points are blanked in the pose file instead and no flags file is written.
+- Optional: `<video>_fintrack_labeled.mp4` (the video with the pose drawn) and `<video>_fintrack_quality.html`.
+
+Old results of the same name are replaced only when the new run of that video succeeds; if an old file is open in
+another program (e.g. Excel), that video fails at once and its old files stay untouched.
+
 ## Tests
 
 From the repo root, inside the `fintrack` environment (pytest imports the package from `src/`, no install needed):
