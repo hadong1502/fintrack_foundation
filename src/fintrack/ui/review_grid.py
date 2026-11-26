@@ -23,8 +23,13 @@ TILE_WIDTH = 240  # thumbnail width in pixels: full-size frames are scaled once 
 _SPACING = 8
 _FLAG_COLOR = "#d9382c"
 _CLEAN_COLOR = "#8a8a8a"
-_LEGEND = "Click select · Arrows move · A approve · R reject · E/Enter relabel · Ctrl+S save"
+_SELECTED_COLOR = "#1e66f5"  # selection ring inside the tile: distinct from the QC-flag border (red / grey)
+_LEGEND = (
+    "Click select · Ctrl+click add/remove · Shift+click range · Ctrl+A select all · Arrows move · "
+    "A approve · R reject (all selected) · E/Enter relabel current · Ctrl+S save"
+)
 _DECISION_TEXT = {None: "not reviewed", "approved": "approved", "rejected": "rejected", "relabel": "relabel"}
+_DECISION_VERB = {"approved": "Approved", "rejected": "Rejected", "relabel": "Marked for relabeling:"}
 
 
 def _thumbnail(path, pose: Pose | None) -> QPixmap:
@@ -72,20 +77,27 @@ class _Tile(QFrame):
         self.flags: list[QCFlag] = []
         self.decision: str | None = None
         self._current = False
+        self.selected = False
         self.setObjectName("tile")
-        self.setFixedWidth(TILE_WIDTH + 12)
-        self.picture = QLabel(self)
+        self.setFixedWidth(TILE_WIDTH + 16)
+        # the tile's own border shows the QC flags; the body inside it carries the selection ring
+        self.body = QFrame(self)
+        self.body.setObjectName("tileBody")
+        self.picture = QLabel(self.body)
         self.picture.setFixedSize(TILE_WIDTH, TILE_WIDTH * 3 // 4)
-        self.caption = QLabel(f"{video_id} frame {frame}", self)
-        self.flag_label = QLabel(self)
+        self.caption = QLabel(f"{video_id} frame {frame}", self.body)
+        self.flag_label = QLabel(self.body)
         self.flag_label.setWordWrap(True)
         self.flag_label.setStyleSheet(f"color: {_FLAG_COLOR};")
-        self.decision_label = QLabel(self)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(2)
+        self.decision_label = QLabel(self.body)
+        inner = QVBoxLayout(self.body)
+        inner.setContentsMargins(2, 2, 2, 2)
+        inner.setSpacing(2)
         for w in (self.picture, self.caption, self.flag_label, self.decision_label):
-            layout.addWidget(w)
+            inner.addWidget(w)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.addWidget(self.body)
         self._restyle()
 
     def load(self, pose: Pose | None, flags: list[QCFlag]) -> None:
@@ -108,14 +120,21 @@ class _Tile(QFrame):
         self._current = current
         self._restyle()
 
+    def set_selected(self, selected: bool) -> None:
+        if selected != self.selected:
+            self.selected = selected
+            self._restyle()
+
     def _restyle(self) -> None:
         color = _FLAG_COLOR if self.flags else _CLEAN_COLOR
         width = 3 if self.flags else 1
         background = "palette(midlight)" if self._current else "palette(window)"
         self.setStyleSheet(f"#tile {{ border: {width}px solid {color}; background: {background}; }}")
+        ring = _SELECTED_COLOR if self.selected else "transparent"
+        self.body.setStyleSheet(f"#tileBody {{ border: 3px solid {ring}; background: transparent; }}")
 
     def mousePressEvent(self, event) -> None:
-        self._grid.set_current(self._grid.tiles.index(self))
+        self._grid.click_tile(self._grid.tiles.index(self), event.modifiers())
         event.accept()
 
 
@@ -132,6 +151,7 @@ class ReviewGrid(QWidget):
         self.project = project
         self.tiles: list[_Tile] = []
         self.current = 0
+        self._selected: set[int] = set()  # tile indices; approve / reject / relabel act on all of them
         self.labeling_window: LabelingWindow | None = None
         self._saved = project.review_decisions()
         self._columns = 1
@@ -141,14 +161,31 @@ class ReviewGrid(QWidget):
         self.reject_button = QPushButton("Reject", self)
         self.relabel_button = QPushButton("Relabel", self)
         self.save_button = QPushButton("Save", self)
+        self.select_all_button = QPushButton("Select all", self)
+        self.clear_selection_button = QPushButton("Clear selection", self)
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
-        for b in (self.approve_button, self.reject_button, self.relabel_button, self.save_button):
+        buttons = (
+            self.approve_button,
+            self.reject_button,
+            self.relabel_button,
+            self.save_button,
+            self.select_all_button,
+            self.clear_selection_button,
+        )
+        for b in buttons:
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.approve_button.setToolTip("Approve every selected frame (A)")
+        self.reject_button.setToolTip("Reject every selected frame (R)")
+        self.relabel_button.setToolTip(
+            "One frame selected: reopen it in the labeling window (E). Several: mark them all for relabeling."
+        )
         self.approve_button.clicked.connect(lambda: self.decide("approved"))
         self.reject_button.clicked.connect(lambda: self.decide("rejected"))
-        self.relabel_button.clicked.connect(self.reopen)
+        self.relabel_button.clicked.connect(self.relabel)
         self.save_button.clicked.connect(self.save)
+        self.select_all_button.clicked.connect(lambda: self.select(range(len(self.tiles))))
+        self.clear_selection_button.clicked.connect(lambda: self.select([]))
 
         self._container = QWidget()
         self._grid_layout = QGridLayout(self._container)
@@ -164,6 +201,8 @@ class ReviewGrid(QWidget):
         for b in (self.approve_button, self.reject_button, self.relabel_button, self.save_button):
             row.addWidget(b)
         row.addStretch(1)
+        row.addWidget(self.select_all_button)
+        row.addWidget(self.clear_selection_button)
         layout = QVBoxLayout(self)
         layout.addLayout(row)
         layout.addWidget(self._scroll, 1)
@@ -191,6 +230,7 @@ class ReviewGrid(QWidget):
             QApplication.restoreOverrideCursor()
         if self.tiles:
             self.tiles[0].set_current(True)
+            self.select([0])
         self._reflow()
 
     def _reflow(self) -> None:
@@ -211,26 +251,84 @@ class ReviewGrid(QWidget):
 
     # -- selection and decisions ---------------------------------------------------------------------------------
     def set_current(self, index: int) -> None:
+        """Moves the current tile and selects it alone (like a plain click)."""
         if not self.tiles:
             return
+        self._move_current(index)
+        self.select([self.current])
+
+    def _move_current(self, index: int) -> None:
         index = max(0, min(index, len(self.tiles) - 1))
         self.tiles[self.current].set_current(False)
         self.current = index
         self.tiles[index].set_current(True)
         self._scroll.ensureWidgetVisible(self.tiles[index])
 
+    def selected_indices(self) -> list[int]:
+        """The selected tiles' indices in display order."""
+        return sorted(self._selected)
+
+    def select(self, indices) -> None:
+        """Makes exactly `indices` the selection (out-of-range indices are ignored); the current tile stays."""
+        self._selected = {int(i) for i in indices if 0 <= int(i) < len(self.tiles)}
+        for i, tile in enumerate(self.tiles):
+            tile.set_selected(i in self._selected)
+
+    def click_tile(self, index: int, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+        """A click: plain selects the tile alone and makes it current; Ctrl toggles it (and makes it current); Shift
+        selects the range from the current tile to it in display order."""
+        if not 0 <= index < len(self.tiles):
+            return
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            low, high = sorted((self.current, index))
+            self.select(range(low, high + 1))
+        elif modifiers & Qt.KeyboardModifier.ControlModifier:
+            self._move_current(index)
+            self.select(self._selected ^ {index})
+        else:
+            self.set_current(index)
+
+    def _targets(self) -> list[int]:
+        """The tiles an action applies to: the selection, or the current tile when nothing is selected."""
+        if not self.tiles:
+            return []
+        return self.selected_indices() or [self.current]
+
     def decide(self, decision: str) -> None:
-        if self.tiles:
-            self.tiles[self.current].set_decision(decision)
+        """Sets `decision` on every selected tile (in memory until Save or close)."""
+        targets = self._targets()
+        for i in targets:
+            self.tiles[i].set_decision(decision)
+        if targets:
             self._close_failed = False
+            n = len(targets)
+            plural = "frame" if n == 1 else "frames"
+            self.status_label.setText(f"{_DECISION_VERB[decision]} {n} {plural}.")
+
+    def relabel(self) -> None:
+        """The Relabel button: the current tile alone reopens in the labeling window; several selected tiles are all
+        marked "relabel" (open them one at a time with E)."""
+        targets = self._targets()
+        if targets == [self.current]:
+            self.reopen()
+        elif targets:
+            self.decide("relabel")
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key, mods = event.key(), event.modifiers()
         step = {Qt.Key_Left: -1, Qt.Key_Right: 1, Qt.Key_Up: -self._columns, Qt.Key_Down: self._columns}.get(key)
         if step is not None:
-            self.set_current(self.current + step)
+            if mods & Qt.KeyboardModifier.ShiftModifier and self.tiles:
+                anchor = self.current
+                self._move_current(self.current + step)
+                low, high = sorted((anchor, self.current))
+                self.select(self._selected | set(range(low, high + 1)))
+            else:
+                self.set_current(self.current + step)
         elif key == Qt.Key_S and mods & Qt.KeyboardModifier.ControlModifier:
             self.save()
+        elif key == Qt.Key_A and mods & Qt.KeyboardModifier.ControlModifier:
+            self.select(range(len(self.tiles)))
         elif key == Qt.Key_A:
             self.decide("approved")
         elif key == Qt.Key_R:

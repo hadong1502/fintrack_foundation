@@ -88,6 +88,19 @@ An annotation run writes, per video, into the output folder you choose:
 Old results of the same name are replaced only when the new run of that video succeeds; if an old file is open in
 another program (e.g. Excel), that video fails at once and its old files stay untouched.
 
+## Review labels
+
+On the **Fine-tune** tab, **Review labels** shows every labeled frame as a tile with its points and quality-check
+warnings (a red border marks a frame worth a second look). Select tiles, then decide:
+
+- Click selects one tile (and makes it the current one); **Ctrl+click** adds or removes a tile; **Shift+click**
+  selects the range from the current tile; **Select all** (Ctrl+A) and **Clear selection** do what they say.
+  Selected tiles have a blue ring.
+- **Approve** (A), **Reject** (R) and **Relabel** act on every selected tile. With one tile selected, Relabel opens it
+  in the labeling window; **E** or **Enter** always opens just the current tile.
+- Decisions are saved with **Save** (Ctrl+S) or when you close the window. Only approved frames are used for
+  fine-tuning.
+
 ## Tests
 
 From the repo root, inside the `fintrack` environment (pytest imports the package from `src/`, no install needed):
