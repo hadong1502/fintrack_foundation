@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 
 from fintrack.core import DeviceInfo, ModelLibrary
 from fintrack.core.errors import JobBusyError, ModelError
-from fintrack.core.finetune import FineTuneSettings, plan_fine_tune, run_fine_tune
+from fintrack.core.device import select_device
+from fintrack.core.finetune import FineTuneSettings, free_model_name, plan_fine_tune, run_fine_tune
 from fintrack.core.finetune_data import default_full_set_dir, full_set_status
 from fintrack.core.jobs import JobRunner, JobStatus
 
@@ -58,6 +59,7 @@ class FineTunePanel(QWidget):
         self._auto_name = ""
         self._full_reason = ""
         self._watched: set[int] = set()
+        self._resolved: DeviceInfo | None = device
 
         self.parent_combo = QComboBox(self)
         self.data_combo = QComboBox(self)
@@ -135,10 +137,20 @@ class FineTunePanel(QWidget):
         return QMessageBox.question(self, "Fine-tune on the CPU?", message) == QMessageBox.StandardButton.Yes
 
     def _default_name(self) -> str:
-        return f"{self.parent_combo.currentText()}-ft-{datetime.now():%Y%m%d-%H%M}"
+        stem = f"{self.parent_combo.currentText()}-ft-{datetime.now():%Y%m%d-%H%M}"
+        try:
+            return free_model_name(self.library, stem)
+        except ModelError:
+            return stem
+
+    def _resolved_device(self) -> DeviceInfo:
+        """The given device, else what the job will pick (probed once)."""
+        if self._resolved is None:
+            self._resolved = select_device()
+        return self._resolved
 
     def _device_text(self) -> str:
-        return self.device.description if self.device is not None else "this computer"
+        return self._resolved_device().description
 
     def _device_id(self) -> str | None:
         return (self.device.device or None) if self.device is not None else None
@@ -211,7 +223,7 @@ class FineTunePanel(QWidget):
             self.start_button.setEnabled(False)
             return
         self._plan = plan
-        estimate = format_estimate(plan.estimate_seconds(self._device_id() or "cuda"))
+        estimate = format_estimate(plan.estimate_seconds(self._resolved_device().device))
         text = (f"{plan.n_approved} approved labels: {plan.n_train_new} for training, {plan.n_test} held out · "
                 f"{plan.n_extra} extra frames · {plan.epochs} epochs · {estimate} on {self._device_text()}")
         if self._full_reason:
@@ -245,7 +257,7 @@ class FineTunePanel(QWidget):
         if self._active or plan is None:
             return
         device = self._device_id()
-        if device == "cpu":
+        if self._resolved_device().device == "cpu":
             estimate = format_estimate(plan.estimate_seconds("cpu"))
             if not self.confirm(f"No GPU found. Fine-tuning on the CPU will take {estimate}. Start anyway?"):
                 return
@@ -291,6 +303,7 @@ class FineTunePanel(QWidget):
         self._timer.stop()
         self._active = False
         self.cancel_button.setEnabled(False)
+        self.progress_bar.setValue(0)
         _name, parent_name, n_test = self._started
         result = None
         error = None
@@ -301,9 +314,8 @@ class FineTunePanel(QWidget):
                 error = str(exc) or type(exc).__name__
             self.result_label.setText(f"Fine-tune failed: {error}")
         else:
-            result = self.runner.result()
-            if result is None or status is JobStatus.CANCELLED:
-                result = None
+            result = self.runner.result() if status is JobStatus.DONE else None
+            if result is None:
                 self.result_label.setText("Fine-tune cancelled. No model was added.")
             else:
                 self.progress_bar.setValue(100)

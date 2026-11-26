@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import random
+import shutil
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 import numpy as np
@@ -57,12 +60,23 @@ _LOSS_EVERY = 25  # steps per reported loss (mean of those steps)
 
 
 def _training_text(plan: FineTunePlan, training_data: str) -> str:
-    text = f"{plan.n_train_new} new labels ({len({vid for vid, _ in plan.train})} videos)"
+    n_videos = len({vid for vid, _ in plan.train})
+    text = f"{plan.n_train_new} new labels ({n_videos} video{'' if n_videos == 1 else 's'})"
     if training_data == "replay":
         return f"{text} + replay set ({plan.n_extra} frames)"
     if training_data == "full":
         return f"{text} + full base training set ({plan.n_extra} frames)"
     return f"{text} only"
+
+
+def free_model_name(library: ModelLibrary, name: str) -> str:
+    """`name`, or the first free `<name>-2`, `<name>-3`, ... when the library already has a model of that name."""
+    taken = {m.name for m in library.list()}
+    candidate, n = name, 1
+    while candidate in taken:
+        n += 1
+        candidate = f"{name}-{n}"
+    return candidate
 
 
 def _heldout_error(info: ModelInfo, device: str, frames: dict, truth: dict) -> float:
@@ -118,7 +132,9 @@ def fine_tune(
 
     sweep_temp_roots(library.root)
     plan = plan_fine_tune(project, parent, library, settings)
-    resolved = select_device(device).device
+    resolved = select_device(device).device  # what training really runs on (CPU when CUDA is unavailable)
+    if device is not None and device.startswith("cuda") and not resolved.startswith("cuda"):
+        report(0.0, "No GPU available: training on the CPU")
     report(0.0, "Preparing training data")
     root = make_temp_root(library.root)
     try:
@@ -197,13 +213,26 @@ def fine_tune(
             "heldout": [f"{vid}:{frame}" for vid, frame in plan.heldout], "split_seed": SPLIT_SEED,
             "device": resolved, "train_seconds": train_seconds, "parent_heldout_error_px": finite(parent_error),
         }
-        package = root / "pkg" / settings.name
+        name = free_model_name(library, settings.name)  # someone may have registered the name during training
+        package = root / "pkg" / name
         write_model_package(
-            package, name=settings.name, weights=snapshot, config=parent_config, parent=parent.name,
+            package, name=name, weights=snapshot, config=parent_config, parent=parent.name,
             training_data=_training_text(plan, settings.training_data), settings=record,
             heldout_error_px=finite(child_error),
         )
-        info = library.register(package)
+        try:
+            info = library.register(package)
+        except Exception as exc:  # noqa: BLE001  (never lose a trained model)
+            kept = Path(library.root) / f"failed-{name}-{datetime.now():%Y%m%d-%H%M%S}"
+            try:
+                shutil.move(str(package), str(kept))
+            except OSError as move_exc:
+                raise ModelError(
+                    f"The model was trained but could not be registered ({exc}) or saved ({move_exc})."
+                ) from exc
+            raise ModelError(
+                f"The model was trained but could not be registered ({exc}). It was kept at {kept}."
+            ) from exc
         report(1.0, f"Done: held-out error {child_error:.1f} px (parent {parent_error:.1f} px)")
         return FineTuneResult(info, child_error, parent_error)
     finally:
