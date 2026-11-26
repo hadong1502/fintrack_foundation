@@ -23,6 +23,7 @@ from .video import VIDEO_EXTENSIONS, VideoSource
 
 if TYPE_CHECKING:
     from fintrack.core.annotate import AnnotationSettings
+    from fintrack.core.kinematics import KinematicsState
     from fintrack.core.recipe import AdjustmentRecipe
     from fintrack.core.types import Pose
 
@@ -328,6 +329,20 @@ class Project:
             return settings
         except (TypeError, ValueError, AttributeError):
             return load_settings().default_annotation
+
+    def kinematics_state(self) -> KinematicsState:
+        """The saved Kinematics tab state; the default variable set and no pose files if unset."""
+        from fintrack.core.kinematics import KinematicsState, VariableSet
+
+        raw = self._data.get("kinematics")
+        if raw is None:
+            return KinematicsState(VariableSet.default())
+        return KinematicsState.from_dict(raw)
+
+    def set_kinematics_state(self, state: KinematicsState) -> None:
+        """Store the Kinematics tab state and save the project file."""
+        self._data["kinematics"] = state.to_dict()
+        self._changed()
 
     def set_annotation_settings(self, settings: AnnotationSettings) -> None:
         """Store the settings and save the project file."""
