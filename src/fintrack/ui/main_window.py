@@ -141,6 +141,8 @@ class MainWindow(QMainWindow):
             for workspace in (self.annotate_workspace, self.finetune_workspace):
                 if workspace is not None:
                     workspace.shutdown()
+            if self.project is not None:
+                self.project.close()  # release the project lock: another fintrack window may open it now
         super().closeEvent(event)
 
     def _tab_content(self, title: str) -> QWidget:
