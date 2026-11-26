@@ -26,6 +26,7 @@ from fintrack.core.errors import (
     JobBusyError,
     ModelError,
     ProjectError,
+    ProjectLockedError,
     ReadOnlyModelError,
     VideoError,
 )
@@ -102,7 +103,7 @@ __all__ = [
     # shared types
     "KEYPOINTS", "TAIL_KEYPOINTS", "KEYPOINT_COLORS", "SKELETON", "Pose", "PoseTrack", "AdjustmentRecipe", "ModelInfo",
     "QCFlag", "ScoreMaps", "Prediction", "CancelToken", "Progress", "ProgressCallback", "PROJECT_SCHEMA_VERSION",
-    "FintrackError", "FineTuneCancelled", "ProjectError", "VideoError", "ModelError", "ReadOnlyModelError", "JobBusyError",
+    "FintrackError", "FineTuneCancelled", "ProjectError", "ProjectLockedError", "VideoError", "ModelError", "ReadOnlyModelError", "JobBusyError",
     # video source
     "VideoSource", "open_video", "VIDEO_EXTENSIONS",
     # adjustment recipes

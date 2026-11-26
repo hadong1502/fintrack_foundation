@@ -285,7 +285,7 @@ def run_fine_tune(
     from fintrack.core.models import ModelLibrary
     from fintrack.core.project import Project
 
-    project = Project.open(project_dir)
+    project = Project.open(project_dir, lock=False)  # the app that started the job holds the lock; this only reads
     library = ModelLibrary(library_root)
     try:
         return fine_tune(project, library.get(parent_name), library, settings, progress, cancel, device)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import socket
 import tempfile
 import time
 from collections.abc import Iterable, Mapping
@@ -15,7 +17,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from fintrack import __version__
-from .errors import ProjectError, VideoError
+from .errors import ProjectError, ProjectLockedError, VideoError
 from .video import VIDEO_EXTENSIONS, VideoSource
 
 if TYPE_CHECKING:
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
 
 PROJECT_SCHEMA_VERSION: int = 1
 PROJECT_FILE = "fintrack_project.json"
+LOCK_FILE = ".fintrack.lock"  # {"pid", "host", "time"} of the fintrack process that has the project open
 REVIEW_DECISIONS = ("approved", "relabel", "rejected")
 _PROJECT_LEVEL_SECTIONS = frozenset({"annotation_settings"})  # top-level dicts not keyed by video id
 REMOVED_LABELS_PREFIX = "_removed-"  # labels/_removed-<id>-<YYYYmmdd-HHMMSS>: a removed video's labels, never read
@@ -51,6 +54,7 @@ class Project:
         self.folder = folder
         self._data = data
         self.name = data["name"]
+        self._lock_key: str | None = None  # set while this instance holds the project lock
 
     @classmethod
     def create(cls, folder: str | os.PathLike, name: str | None = None) -> Project:
@@ -72,10 +76,11 @@ class Project:
         }
         project = cls(folder, data)
         project.save()
+        project._lock_key = _acquire_lock(folder)
         return project
 
     @classmethod
-    def open(cls, folder: str | os.PathLike) -> Project:
+    def open(cls, folder: str | os.PathLike, *, lock: bool = True) -> Project:
         """ProjectError if the folder is not a project or has a newer schema."""
         folder = Path(folder)
         file = folder / PROJECT_FILE
@@ -104,7 +109,16 @@ class Project:
         data.setdefault("name", folder.resolve().name)
         if not isinstance(data.get("videos"), list):
             data["videos"] = []
-        return cls(folder, data)
+        project = cls(folder, data)
+        if lock:
+            project._lock_key = _acquire_lock(folder)
+        return project
+
+    def close(self) -> None:
+        """Release this instance's hold on the project lock (idempotent). The object stays usable."""
+        key, self._lock_key = self._lock_key, None
+        if key is not None:
+            _release_lock(key)
 
     def save(self) -> None:
         self._data["name"] = self.name
@@ -428,3 +442,100 @@ def _replace_with_retry(source: str | os.PathLike, target: str | os.PathLike) ->
                 raise
             time.sleep(delay)
             delay *= 2
+
+
+# -- project lock ------------------------------------------------------------------------------------------------
+LOCKED_MESSAGE = "This project is open in another fintrack window."
+_held_locks: dict[str, tuple[Path, int]] = {}  # normcased folder -> (lock file, open Project instances here)
+_atexit_registered = False
+
+
+def _lock_info() -> dict:
+    return {
+        "pid": os.getpid(),
+        "host": socket.gethostname(),
+        "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def _read_lock(file: Path) -> dict | None:
+    try:
+        info = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def _is_ours(info: dict) -> bool:
+    return info.get("pid") == os.getpid() and info.get("host") == socket.gethostname()
+
+
+def _check_not_held(file: Path, info: dict | None) -> None:
+    """ProjectLockedError when `info` names another fintrack process that may still be running."""
+    if info is None or _is_ours(info):
+        return  # unreadable (a crash mid-write) or this process: take it
+    from fintrack.core.finetune_data import _pid_alive
+
+    pid, host = info.get("pid"), info.get("host")
+    if host == socket.gethostname():
+        if isinstance(pid, int) and not isinstance(pid, bool) and _pid_alive(pid):
+            raise ProjectLockedError(f"{LOCKED_MESSAGE} (process {pid}, since {info.get('time', '?')})")
+        return  # stale: that process is gone
+    raise ProjectLockedError(  # another computer: its process cannot be checked from here
+        f"{LOCKED_MESSAGE} (on computer {host}, since {info.get('time', '?')}). "
+        f"If fintrack is not running there, delete {file} and open the project again."
+    )
+
+
+def _acquire_lock(folder: Path) -> str:
+    """Take (or, in this process, share) the project's lock; ProjectLockedError if another live process holds it.
+    Returns the key to release it with. A lock file that cannot be written does not stop the project opening."""
+    global _atexit_registered
+    file = Path(folder) / LOCK_FILE
+    key = os.path.normcase(str(Path(folder).resolve()))
+    held = _held_locks.get(key)
+    if held is not None:
+        _held_locks[key] = (held[0], held[1] + 1)
+        return key
+    text = json.dumps(_lock_info())
+    try:
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    except FileExistsError:
+        _check_not_held(file, _read_lock(file))
+        try:
+            file.write_text(text, encoding="utf-8")  # take over a stale or unreadable lock
+        except OSError:
+            pass
+    except OSError:
+        pass  # e.g. a read-only folder: saving will report the problem
+    else:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    _held_locks[key] = (file, 1)
+    if not _atexit_registered:
+        atexit.register(_release_all_locks)
+        _atexit_registered = True
+    return key
+
+
+def _release_lock(key: str) -> None:
+    held = _held_locks.get(key)
+    if held is None:
+        return
+    file, count = held
+    if count > 1:
+        _held_locks[key] = (file, count - 1)
+        return
+    del _held_locks[key]
+    info = _read_lock(file)
+    if info is not None and _is_ours(info):
+        try:
+            file.unlink()
+        except OSError:
+            pass  # left behind: the next open sees a dead pid and takes it over
+
+
+def _release_all_locks() -> None:
+    for key in list(_held_locks):
+        _held_locks[key] = (_held_locks[key][0], 1)
+        _release_lock(key)
