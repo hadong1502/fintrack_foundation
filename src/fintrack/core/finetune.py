@@ -82,7 +82,7 @@ class FineTunePlan:
 
 def heldout_split(keys, test_fraction: float, min_test_frames: int, seed: int = SPLIT_SEED) -> tuple[list, list]:
     """(train, test): max(min_test_frames, round(test_fraction * N)) keys held out, sampled from the sorted keys."""
-    ordered = sorted(keys)
+    ordered = sorted(set(keys))
     n = len(ordered)
     if n < min_test_frames + 1:
         raise ValueError(f"need at least {min_test_frames + 1} frames to hold out {min_test_frames}; got {n}")
@@ -94,8 +94,7 @@ def heldout_split(keys, test_fraction: float, min_test_frames: int, seed: int = 
 def plan_fine_tune(
     project: Project, parent: ModelInfo, library: ModelLibrary, settings: FineTuneSettings
 ) -> FineTunePlan:
-    from fintrack.core.finetune_data import default_full_set_dir, full_set_frames, full_set_status
-    from fintrack.core.labels import read_collected_data
+    from fintrack.core.finetune_data import default_full_set_dir, full_set_count, full_set_status, replay_frame_count
     from fintrack.core.models import _check_name
 
     if settings.preset not in ("quick", "standard", "thorough"):
@@ -116,15 +115,14 @@ def plan_fine_tune(
         replay = library.replay_set(base.name) if base is not None else None
         if replay is None:
             raise ModelError("The base model has no replay set; choose another kind of training data.")
-        for h5 in sorted((replay / "labeled-data").glob("*/CollectedData_fintrack.h5")):
-            n_extra += len(read_collected_data(h5))
+        n_extra = replay_frame_count(replay)
     elif settings.training_data == "full":
         folder = settings.full_set_dir if settings.full_set_dir is not None else default_full_set_dir(library)
-        path, reason = full_set_status(folder)
+        shuffle = int((base or parent).settings.get("shuffle", 1))
+        path, reason = full_set_status(folder, shuffle)
         if path is None:
             raise ModelError(f"Full base training set unavailable: {reason}")
-        shuffle = int((base or parent).settings.get("shuffle", 1))
-        n_extra = len(full_set_frames(path, shuffle))
+        n_extra = full_set_count(path, shuffle)
     train, test = heldout_split(keys, settings.test_fraction, settings.min_test_frames)
     return FineTunePlan(
         n_approved=len(keys),
@@ -140,8 +138,10 @@ def plan_fine_tune(
 def mean_pixel_error(truth: Mapping[K, Pose], predicted: Mapping[K, Pose]) -> float:
     """Pooled mean Euclidean distance (px) over keypoints finite in both poses; NaN when none is comparable."""
     total, count = 0.0, 0
-    for key in truth.keys() & predicted.keys():
+    for key in sorted(truth.keys() & predicted.keys()):
         a, b = np.asarray(truth[key].xy, float), np.asarray(predicted[key].xy, float)
+        if a.shape != b.shape:
+            raise ValueError(f"poses of {key!r} have different keypoint counts: {a.shape[0]} and {b.shape[0]}")
         ok = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
         total += float(np.linalg.norm(a[ok] - b[ok], axis=1).sum())
         count += int(ok.sum())
