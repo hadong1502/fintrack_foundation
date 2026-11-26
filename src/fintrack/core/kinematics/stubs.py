@@ -36,18 +36,6 @@ def load_variable_set(path: str | os.PathLike) -> VariableSet:
     _stub("load_variable_set", 20)
 
 
-def read_pose_file(path: str | os.PathLike, likelihood_cutoff: float | None = None) -> PoseTrack:
-    _stub("read_pose_file", 19)
-
-
-def discover_pose_files(project: Project) -> list[PoseFileEntry]:
-    _stub("discover_pose_files", 19)
-
-
-def pose_file_fps(path: str | os.PathLike, project: Project | None = None) -> float | None:
-    _stub("pose_file_fps", 19)
-
-
 def evaluate(
     variable_set: VariableSet, track: PoseTrack, fps: float, window: tuple[int, int] | None = None
 ) -> Evaluation:
