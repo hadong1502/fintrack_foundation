@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import shutil
 from collections.abc import Hashable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
@@ -67,6 +67,23 @@ def _training_text(plan: FineTunePlan, training_data: str) -> str:
     if training_data == "full":
         return f"{text} + full base training set ({plan.n_extra} frames)"
     return f"{text} only"
+
+
+def _project_id(project: Project) -> str:
+    return str(Path(project.folder).resolve())
+
+
+def _parse_key(text: str) -> tuple[str, int]:
+    vid, _, frame = str(text).rpartition(":")
+    return vid, int(frame)
+
+
+def _lineage_keys(parent: ModelInfo, project: Project, field: str) -> list[str]:
+    """The parent's recorded `heldout` / `trained_on` keys when it was trained on this project, else []."""
+    if parent.settings.get("project") != _project_id(project):
+        return []
+    value = parent.settings.get(field)
+    return [str(k) for k in value] if isinstance(value, list) else []
 
 
 def free_model_name(library: ModelLibrary, name: str) -> str:
@@ -139,16 +156,23 @@ def fine_tune(
     root = make_temp_root(library.root)
     try:
         check_cancel()
+        # work from a copy: removing the parent from the library mid-run must not lose the child
+        copy_dir = root / "parent"
+        copy_dir.mkdir()
+        for file in ("weights.pt", "pytorch_config.yaml"):
+            shutil.copyfile(parent.path / file, copy_dir / file)
+        original_parent, parent = parent, replace(parent, path=copy_dir)
+        check_cancel()
         labeled = root / "labeled-data"
         labels = project.approved_labels()
-        mapping = write_new_labels(project, labels, labeled)
+        mapping = write_new_labels(project, labels, labeled, check_cancel)
         base = next((m for m in library.list() if m.is_base), None)
         if settings.training_data == "replay":
-            write_replay(library.replay_set(base.name), labeled)
+            write_replay(library.replay_set(base.name), labeled, check_cancel)
         elif settings.training_data == "full":
             folder = settings.full_set_dir if settings.full_set_dir is not None else default_full_set_dir(library)
             shuffle = int((base or parent).settings.get("shuffle", 1))
-            write_full_set(full_set_frames(folder, shuffle), labeled)
+            write_full_set(full_set_frames(folder, shuffle), labeled, check_cancel)
         report(_WRITE_END - 0.01, "Writing the DeepLabCut project")
         folders = sorted(p.name for p in labeled.iterdir() if p.is_dir())
         config = finetune_dlc.build_dlc_project(root, folders)
@@ -212,6 +236,11 @@ def fine_tune(
             "n_extra": plan.n_extra, "n_test": plan.n_test,
             "heldout": [f"{vid}:{frame}" for vid, frame in plan.heldout], "split_seed": SPLIT_SEED,
             "device": resolved, "train_seconds": train_seconds, "parent_heldout_error_px": finite(parent_error),
+            "project": _project_id(project),
+            "trained_on": sorted(
+                set(_lineage_keys(original_parent, project, "trained_on"))
+                | {f"{vid}:{frame}" for vid, frame in plan.train}
+            ),
         }
         name = free_model_name(library, settings.name)  # someone may have registered the name during training
         package = root / "pkg" / name
@@ -231,7 +260,8 @@ def fine_tune(
                     f"The model was trained but could not be registered ({exc}) or saved ({move_exc})."
                 ) from exc
             raise ModelError(
-                f"The model was trained but could not be registered ({exc}). It was kept at {kept}."
+                f"The model was trained but could not be registered ({exc}). It was kept at {kept}. "
+                "Import it from the Models tab to keep it."
             ) from exc
         report(1.0, f"Done: held-out error {child_error:.1f} px (parent {parent_error:.1f} px)")
         return FineTuneResult(info, child_error, parent_error)
@@ -293,6 +323,34 @@ def heldout_split(keys, test_fraction: float, min_test_frames: int, seed: int = 
     return [k for k in ordered if k not in test], [k for k in ordered if k in test]
 
 
+def lineage_split(
+    keys, parent: ModelInfo, project: Project, test_fraction: float, min_test_frames: int
+) -> tuple[list, list]:
+    """(train, test) for a parent trained on this project: the parent's held-out frames that are still approved stay
+    held out, nothing the parent trained on is held out, and the rest is topped up (seeded) to the usual count."""
+    ordered = sorted(set(keys))
+    try:
+        trained = {_parse_key(k) for k in _lineage_keys(parent, project, "trained_on")}
+        previous = {_parse_key(k) for k in _lineage_keys(parent, project, "heldout")}
+    except ValueError:
+        return heldout_split(ordered, test_fraction, min_test_frames)
+    if not trained and not previous:
+        return heldout_split(ordered, test_fraction, min_test_frames)
+    n = len(ordered)
+    eligible = [k for k in ordered if k not in trained]
+    if len(eligible) < min_test_frames:
+        raise ModelError(
+            f"Add at least {min_test_frames - len(eligible)} new labels that {parent.name} was not trained on."
+        )
+    held = {k for k in eligible if k in previous}
+    n_test = min(max(min_test_frames, round(test_fraction * n)), n - 1, len(eligible))
+    need = n_test - len(held)
+    if need > 0:
+        rest = [k for k in eligible if k not in held]
+        held |= set(random.Random(SPLIT_SEED).sample(rest, need))
+    return [k for k in ordered if k not in held], [k for k in ordered if k in held]
+
+
 def plan_fine_tune(
     project: Project, parent: ModelInfo, library: ModelLibrary, settings: FineTuneSettings
 ) -> FineTunePlan:
@@ -325,7 +383,7 @@ def plan_fine_tune(
         if path is None:
             raise ModelError(f"Full base training set unavailable: {reason}")
         n_extra = full_set_count(path, shuffle)
-    train, test = heldout_split(keys, settings.test_fraction, settings.min_test_frames)
+    train, test = lineage_split(keys, parent, project, settings.test_fraction, settings.min_test_frames)
     return FineTunePlan(
         n_approved=len(keys),
         n_test=len(test),

@@ -16,12 +16,13 @@ from PySide6.QtWidgets import (
 from fintrack.core import DeviceInfo, ModelLibrary
 from fintrack.core.errors import JobBusyError, ModelError
 from fintrack.core.device import select_device
-from fintrack.core.finetune import FineTuneSettings, free_model_name, plan_fine_tune, run_fine_tune
+from fintrack.core.finetune import _TRAIN_END, _WRITE_END, FineTuneSettings, free_model_name, plan_fine_tune, run_fine_tune
 from fintrack.core.finetune_data import default_full_set_dir, full_set_status
 from fintrack.core.jobs import JobRunner, JobStatus
 
 JOB_NAME = "Fine-tune"
 _POLL_MS = 100
+_MAX_NAME = 64  # the model name rule
 _DATA = (
     ("New labels + replay set (recommended)", "replay"),
     ("New labels + full base training set", "full"),
@@ -137,7 +138,9 @@ class FineTunePanel(QWidget):
         return QMessageBox.question(self, "Fine-tune on the CPU?", message) == QMessageBox.StandardButton.Yes
 
     def _default_name(self) -> str:
-        stem = f"{self.parent_combo.currentText()}-ft-{datetime.now():%Y%m%d-%H%M}"
+        suffix = f"-ft-{datetime.now():%Y%m%d-%H%M}"
+        room = _MAX_NAME - len(suffix) - 3  # leaves space for a "-NN" collision suffix
+        stem = self.parent_combo.currentText()[:room].rstrip("-._") + suffix
         try:
             return free_model_name(self.library, stem)
         except ModelError:
@@ -225,7 +228,7 @@ class FineTunePanel(QWidget):
         self._plan = plan
         estimate = format_estimate(plan.estimate_seconds(self._resolved_device().device))
         text = (f"{plan.n_approved} approved labels: {plan.n_train_new} for training, {plan.n_test} held out · "
-                f"{plan.n_extra} extra frames · {plan.epochs} epochs · {estimate} on {self._device_text()}")
+                f"{plan.n_extra} extra frames · {plan.epochs} epoch{'' if plan.epochs == 1 else 's'} · {estimate} on {self._device_text()}")
         if self._full_reason:
             text += f" (full base training set unavailable: {self._full_reason})"
         self.summary_label.setText(text)
@@ -285,8 +288,13 @@ class FineTunePanel(QWidget):
         self._timer.start()
         self.jobStarted.emit()
 
+    def _epoch_x(self, fraction: float) -> float:
+        """Training spans _WRITE_END.._TRAIN_END of the job fraction: map it onto 0..epochs."""
+        x = self._epochs * (fraction - _WRITE_END) / (_TRAIN_END - _WRITE_END)
+        return min(max(x, 0.0), float(self._epochs))
+
     def _update_chart(self) -> None:
-        points = [QPointF(p.fraction * self._epochs, p.loss) for p in self.runner.progress_log if p.loss is not None]
+        points = [QPointF(self._epoch_x(p.fraction), p.loss) for p in self.runner.progress_log if p.loss is not None]
         self._series.replace(points)
         if points:
             self._x_axis.setRange(0, max(1, self._epochs))

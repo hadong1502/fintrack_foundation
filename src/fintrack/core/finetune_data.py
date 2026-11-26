@@ -13,7 +13,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -257,7 +257,8 @@ def replay_frame_count(replay_dir: Path) -> int:
 
 
 def write_new_labels(
-    project: Project, labels: Mapping[str, Mapping[int, Pose]], labeled_data: Path
+    project: Project, labels: Mapping[str, Mapping[int, Pose]], labeled_data: Path,
+    cancel_check: Callable[[], None] | None = None,
 ) -> dict[tuple[str, int], tuple[str, str]]:
     """Copy the label PNGs into <labeled_data>/new000, new001, ... (project video order) with their labels."""
     labeled_data = Path(labeled_data)
@@ -273,6 +274,8 @@ def write_new_labels(
         target.mkdir(parents=True, exist_ok=True)
         poses = {}
         for frame in sorted(frames):
+            if cancel_check is not None:
+                cancel_check()
             image = image_name(frame)
             shutil.copyfile(project.label_image_path(entry.video_id, frame), target / image)
             poses[image] = frames[frame]
@@ -281,22 +284,33 @@ def write_new_labels(
     return mapping
 
 
-def write_replay(replay_dir: Path, labeled_data: Path) -> int:
+def _checked_copy(cancel_check: Callable[[], None] | None):
+    def copy(src, dst):
+        if cancel_check is not None:
+            cancel_check()
+        return shutil.copy2(src, dst)
+
+    return copy
+
+
+def write_replay(replay_dir: Path, labeled_data: Path, cancel_check: Callable[[], None] | None = None) -> int:
     """Copy the replay set's labeled-data folders as they are; the number of frames copied."""
     labeled_data = Path(labeled_data)
     count = 0
     for folder in sorted(p for p in (Path(replay_dir) / "labeled-data").iterdir() if p.is_dir()):
         target = labeled_data / folder.name
-        shutil.copytree(folder, target, dirs_exist_ok=True)
+        shutil.copytree(folder, target, dirs_exist_ok=True, copy_function=_checked_copy(cancel_check))
         count += sum(1 for _ in target.glob("*.png"))
     return count
 
 
-def write_full_set(frames: pd.DataFrame, labeled_data: Path) -> int:
+def write_full_set(frames: pd.DataFrame, labeled_data: Path, cancel_check: Callable[[], None] | None = None) -> int:
     """One CollectedData_fintrack.h5 per source folder; images stay where they are (absolute index paths)."""
     labeled_data = Path(labeled_data)
     folders = frames.index.get_level_values(1)
     for name in folders.unique():
+        if cancel_check is not None:
+            cancel_check()
         target = labeled_data / str(name)
         target.mkdir(parents=True, exist_ok=True)
         frames[folders == name].to_hdf(target / _LABELS_FILE, key=_H5_KEY, mode="w")
