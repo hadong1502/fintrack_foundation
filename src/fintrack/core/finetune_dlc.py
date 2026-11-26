@@ -9,6 +9,7 @@ import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from fintrack.core.errors import ModelError
 from fintrack.core.keypoints import KEYPOINTS
 from fintrack.core.types import ModelInfo
 
@@ -242,7 +243,16 @@ def train(
 ) -> Path:
     """Run DeepLabCut training; on_step(epoch, step, steps_per_epoch, loss), on_epoch(epoch, loss). Returns the
     final snapshot path. Exceptions raised by the callbacks stop training and propagate."""
-    from deeplabcut.pose_estimation_pytorch.apis.train import train_network
+    try:
+        from deeplabcut.pose_estimation_pytorch.apis.train import train_network
+    except ImportError as exc:
+        from importlib import metadata
+
+        try:
+            installed = metadata.version("deeplabcut")
+        except metadata.PackageNotFoundError:
+            installed = "no DeepLabCut"
+        raise ModelError(f"Fine-tuning needs DeepLabCut 3.0.0rc3; this environment has {installed}.") from exc
     from deeplabcut.utils import auxiliaryfunctions as af
 
     config = Path(config)

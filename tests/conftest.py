@@ -70,3 +70,11 @@ def _no_blocking_discard_dialog(monkeypatch):
     except Exception:  # noqa: BLE001  (core-only environments without Qt)
         return
     monkeypatch.setattr(LabelingWindow, "_ask_discard", lambda self, reason: True)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(monkeypatch, tmp_path):
+    """Per-user settings must never read or write the real file: point FINTRACK_SETTINGS into the test's tmp_path."""
+    path = tmp_path / "user_settings" / "settings.json"
+    monkeypatch.setenv("FINTRACK_SETTINGS", str(path))
+    return path

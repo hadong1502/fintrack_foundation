@@ -156,6 +156,10 @@ class MainWindow(QMainWindow):
 
             self.models_tab = ModelsTab(self.library)
             return self.models_tab
+        if title == "Settings":
+            from fintrack.ui.settings_tab import SettingsTab
+
+            return SettingsTab(self.library)
         return _placeholder(title)
 
 
