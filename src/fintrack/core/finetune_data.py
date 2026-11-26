@@ -178,10 +178,13 @@ def _locate(folder: Path, shuffle: int) -> tuple[Path, Path]:
 def _train_rows(folder: Path, shuffle: int) -> pd.DataFrame:
     """The merged-label rows the shuffle trains on, checked against the images its documentation lists."""
     doc, merged = _locate(folder, shuffle)
-    with open(doc, "rb") as fh:
-        data, train_idx, _test_idx, _fraction = pickle.load(fh)
-    rows = pd.read_hdf(merged).iloc[list(train_idx)]
-    listed = [tuple(str(part) for part in d["image"]) for d in data]
+    try:
+        with open(doc, "rb") as fh:
+            data, train_idx, _test_idx, _fraction = pickle.load(fh)
+        rows = pd.read_hdf(merged).iloc[list(train_idx)]
+        listed = [tuple(str(part) for part in d["image"]) for d in data]
+    except (pickle.UnpicklingError, EOFError, IndexError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ModelError(_STALE_MESSAGE) from exc  # corrupt documentation, or fewer merged rows than it lists
     if [tuple(str(part) for part in i) for i in rows.index] != listed:
         raise ModelError(_STALE_MESSAGE)
     return rows

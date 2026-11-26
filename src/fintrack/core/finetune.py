@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 import numpy as np
 
-from fintrack.core.errors import ModelError
+from fintrack.core.errors import FineTuneCancelled, ModelError
 from fintrack.core.predictor import Predictor
 from fintrack.core.types import ModelInfo
 
@@ -52,6 +52,26 @@ class FineTuneResult:
 
 _predictor_factory = Predictor  # test seam: (ModelInfo, device) -> object with predict(frames)
 
+_WRITE_END, _TRAIN_END = 0.05, 0.90  # progress shares: write data | DeepLabCut training | evaluation
+_LOSS_EVERY = 25  # steps per reported loss (mean of those steps)
+
+
+def _training_text(plan: FineTunePlan, training_data: str) -> str:
+    text = f"{plan.n_train_new} new labels ({len({vid for vid, _ in plan.train})} videos)"
+    if training_data == "replay":
+        return f"{text} + replay set ({plan.n_extra} frames)"
+    if training_data == "full":
+        return f"{text} + full base training set ({plan.n_extra} frames)"
+    return f"{text} only"
+
+
+def _heldout_error(info: ModelInfo, device: str, frames: dict, truth: dict) -> float:
+    predictor = _predictor_factory(info, device)
+    keys = sorted(frames)
+    poses = predictor.predict([frames[k] for k in keys])
+    del predictor
+    return mean_pixel_error(truth, {k: p.pose for k, p in zip(keys, poses)})
+
 
 def fine_tune(
     project: Project,
@@ -62,7 +82,135 @@ def fine_tune(
     cancel: CancelToken | None = None,
     device: str | None = None,
 ) -> FineTuneResult:
-    raise NotImplementedError("implemented by ticket #13")
+    """Train a child of `parent` on the project's approved labels (held-out frames excluded), score it and the parent
+    on the held-out frames, and register it in `library`. FineTuneCancelled when `cancel` is set; nothing is registered.
+    """
+    import time
+
+    import cv2
+    import yaml
+
+    from fintrack.core import finetune_dlc
+    from fintrack.core.device import select_device
+    from fintrack.core.finetune_data import (
+        default_full_set_dir,
+        full_set_frames,
+        make_temp_root,
+        sweep_temp_roots,
+        write_full_set,
+        write_new_labels,
+        write_replay,
+    )
+    from fintrack.core.models import _rmtree, write_model_package
+    from fintrack.core.types import Progress
+
+    top = 0.0
+
+    def report(fraction: float, message: str, loss: float | None = None) -> None:
+        nonlocal top
+        top = max(top, min(1.0, fraction))
+        if progress is not None:
+            progress(Progress(top, message, loss))
+
+    def check_cancel() -> None:
+        if cancel is not None and cancel.cancelled:
+            raise FineTuneCancelled("fine-tuning cancelled")
+
+    sweep_temp_roots(library.root)
+    plan = plan_fine_tune(project, parent, library, settings)
+    resolved = select_device(device).device
+    report(0.0, "Preparing training data")
+    root = make_temp_root(library.root)
+    try:
+        check_cancel()
+        labeled = root / "labeled-data"
+        labels = project.approved_labels()
+        mapping = write_new_labels(project, labels, labeled)
+        base = next((m for m in library.list() if m.is_base), None)
+        if settings.training_data == "replay":
+            write_replay(library.replay_set(base.name), labeled)
+        elif settings.training_data == "full":
+            folder = settings.full_set_dir if settings.full_set_dir is not None else default_full_set_dir(library)
+            shuffle = int((base or parent).settings.get("shuffle", 1))
+            write_full_set(full_set_frames(folder, shuffle), labeled)
+        report(_WRITE_END - 0.01, "Writing the DeepLabCut project")
+        folders = sorted(p.name for p in labeled.iterdir() if p.is_dir())
+        config = finetune_dlc.build_dlc_project(root, folders)
+        heldout_keys = {mapping[key] for key in plan.heldout}
+        generated = finetune_dlc.create_dataset(config, heldout_keys)
+        parent_cfg = yaml.safe_load((parent.path / "pytorch_config.yaml").read_text(encoding="utf-8")) or {}
+        parent_batch = int((parent_cfg.get("train_settings") or {}).get("batch_size", 1))
+        batch_size = finetune_dlc.training_batch_size(resolved, parent_batch)
+        finetune_dlc.write_train_config(generated, parent, plan.epochs, batch_size)
+        report(_WRITE_END, "Training")
+        check_cancel()
+
+        window: list[float] = []
+        seen = 0
+
+        def share(epoch: int, step: int, steps: int) -> float:
+            return _WRITE_END + (_TRAIN_END - _WRITE_END) * (epoch - 1 + step / max(1, steps)) / plan.epochs
+
+        def on_step(epoch: int, step: int, steps: int, loss: float) -> None:
+            nonlocal seen
+            check_cancel()
+            window.append(float(loss))
+            seen += 1
+            if seen % _LOSS_EVERY == 0:
+                report(share(epoch, step, steps), f"Training epoch {epoch}/{plan.epochs}", float(np.mean(window)))
+                window.clear()
+
+        def on_epoch(epoch: int, loss: float) -> None:
+            window.clear()
+            report(share(epoch, 1, 1), f"Epoch {epoch}/{plan.epochs} done", float(loss))
+            check_cancel()
+
+        started = time.monotonic()
+        snapshot = finetune_dlc.train(config, resolved, on_step, on_epoch)
+        train_seconds = time.monotonic() - started
+        check_cancel()
+
+        report(_TRAIN_END, "Scoring on the held-out frames")
+        truth = {(vid, f): labels[vid][f] for vid, f in plan.heldout}
+        frames = {}
+        for vid, f in plan.heldout:
+            data = np.fromfile(str(project.label_image_path(vid, f)), np.uint8)
+            frames[(vid, f)] = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+        parent_config = parent.path / "pytorch_config.yaml"
+        eval_info = write_model_package(
+            root / "eval" / settings.name, name=settings.name, weights=snapshot, config=parent_config,
+            parent=parent.name,
+        )
+        child_error = _heldout_error(eval_info, resolved, frames, truth)
+        check_cancel()
+        report(0.95, "Scoring the parent on the held-out frames")
+        parent_error = _heldout_error(parent, resolved, frames, truth)
+        check_cancel()
+
+        def finite(x: float) -> float | None:
+            return float(x) if np.isfinite(x) else None
+
+        record = {
+            "preset": settings.preset, "epochs": plan.epochs, "learning_rate": LEARNING_RATE,
+            "batch_size": batch_size, "training_data": settings.training_data, "n_train_new": plan.n_train_new,
+            "n_extra": plan.n_extra, "n_test": plan.n_test,
+            "heldout": [f"{vid}:{frame}" for vid, frame in plan.heldout], "split_seed": SPLIT_SEED,
+            "device": resolved, "train_seconds": train_seconds, "parent_heldout_error_px": finite(parent_error),
+        }
+        package = root / "pkg" / settings.name
+        write_model_package(
+            package, name=settings.name, weights=snapshot, config=parent_config, parent=parent.name,
+            training_data=_training_text(plan, settings.training_data), settings=record,
+            heldout_error_px=finite(child_error),
+        )
+        info = library.register(package)
+        report(1.0, f"Done: held-out error {child_error:.1f} px (parent {parent_error:.1f} px)")
+        return FineTuneResult(info, child_error, parent_error)
+    finally:
+        try:
+            _rmtree(root)
+        except OSError:
+            pass  # a locked file: the next fine-tune sweeps it
 
 
 def run_fine_tune(
@@ -75,7 +223,15 @@ def run_fine_tune(
     device: str | None = None,
 ) -> FineTuneResult | None:
     """JobRunner adapter: reopen project and library by path; None when cancelled."""
-    raise NotImplementedError("implemented by ticket #13")
+    from fintrack.core.models import ModelLibrary
+    from fintrack.core.project import Project
+
+    project = Project.open(project_dir)
+    library = ModelLibrary(library_root)
+    try:
+        return fine_tune(project, library.get(parent_name), library, settings, progress, cancel, device)
+    except FineTuneCancelled:
+        return None
 
 
 @dataclass(frozen=True)
