@@ -23,6 +23,7 @@ class VideoWorkspace(QWidget):
         self.selection_panel = None  # a FrameSelectionPanel when selection=True (ticket #9)
         self.demo_panel = None  # a DemoPanel when demo=True and a library is given (ticket #6)
         self.run_panel = None  # a RunPanel when the demo panel is built and a runner is given (ticket #12)
+        self.finetune_panel = None  # a FineTunePanel when selection=True and a library and runner are given (#13)
         self.filter_panel = None  # a FilterPanel exactly when demo_panel is not None (ticket #7)
         self._source: VideoSource | None = None
         self.videos = VideoListWidget(project, self)
@@ -54,6 +55,11 @@ class VideoWorkspace(QWidget):
 
             self.selection_panel = FrameSelectionPanel(self, library, device)
             self.side_panel.addWidget(self.selection_panel)
+            if library is not None and runner is not None:
+                from fintrack.ui.finetune_panel import FineTunePanel
+
+                self.finetune_panel = FineTunePanel(self, library, runner, device)
+                self.side_panel.addWidget(self.finetune_panel)
 
         layout = QHBoxLayout(self)
         side = QWidget()

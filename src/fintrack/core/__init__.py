@@ -21,6 +21,7 @@ from fintrack.core.autoselect import auto_select
 from fintrack.core.demo import DEMO_WINDOW, demo_frames, demo_result, demo_run
 from fintrack.core.device import DeviceInfo, select_device
 from fintrack.core.errors import (
+    FineTuneCancelled,
     FintrackError,
     JobBusyError,
     ModelError,
@@ -36,7 +37,21 @@ from fintrack.core.filters import (
     FilterSettings,
     apply_filters,
 )
-from fintrack.core.finetune import FineTuneResult, FineTuneSettings, fine_tune
+from fintrack.core.finetune import (
+    FINAL_LEARNING_RATE,
+    FIXED_OVERHEAD_S,
+    LEARNING_RATE,
+    PRESET_EPOCHS,
+    SECONDS_PER_IMAGE,
+    SPLIT_SEED,
+    FineTunePlan,
+    FineTuneResult,
+    FineTuneSettings,
+    fine_tune,
+    heldout_split,
+    mean_pixel_error,
+    plan_fine_tune,
+)
 from fintrack.core.jobs import JobRunner, JobStatus
 from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, SKELETON, TAIL_KEYPOINTS
 from fintrack.core.labels import (
@@ -86,7 +101,7 @@ __all__ = [
     # shared types
     "KEYPOINTS", "TAIL_KEYPOINTS", "KEYPOINT_COLORS", "SKELETON", "Pose", "PoseTrack", "AdjustmentRecipe", "ModelInfo",
     "QCFlag", "ScoreMaps", "Prediction", "CancelToken", "Progress", "ProgressCallback", "PROJECT_SCHEMA_VERSION",
-    "FintrackError", "ProjectError", "VideoError", "ModelError", "ReadOnlyModelError", "JobBusyError",
+    "FintrackError", "FineTuneCancelled", "ProjectError", "VideoError", "ModelError", "ReadOnlyModelError", "JobBusyError",
     # video source
     "VideoSource", "open_video", "VIDEO_EXTENSIONS",
     # adjustment recipes
@@ -109,5 +124,7 @@ __all__ = [
     "AnnotationSettings", "VideoResult", "annotate_videos", "run_annotation", "split_progress", "output_paths",
     "GAP_FILLED_LIKELIHOOD", "pose_table", "JobStatus", "JobRunner",
     # fine-tuning
-    "FineTuneSettings", "FineTuneResult", "fine_tune",
+    "FineTuneSettings", "FineTuneResult", "fine_tune", "FineTunePlan", "plan_fine_tune", "heldout_split",
+    "mean_pixel_error", "PRESET_EPOCHS", "LEARNING_RATE", "FINAL_LEARNING_RATE", "SECONDS_PER_IMAGE",
+    "FIXED_OVERHEAD_S", "SPLIT_SEED",
 ]

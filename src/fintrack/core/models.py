@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import re
 import shutil
 import stat
@@ -27,6 +28,10 @@ _CONFIG_FILE = "pytorch_config.yaml"
 _REPLAY_DIR = "replay"
 _LIBRARY_FILE = "library.json"
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+_REPLACE_TRIES = 6
+_REPLACE_DELAY_S = 0.2  # doubles after every failed try
 
 
 def _check_name(name: object) -> str:
@@ -275,10 +280,24 @@ class ModelLibrary:
         final = self.root / info.name
         if final.exists():
             raise ModelError(f"a model named {info.name!r} is already in the library; nothing was changed")
-        os.replace(package_dir, final)
+        self._move_in(package_dir, final)
         if info.is_base:
             _make_read_only(final)
         return read_model_info(final)
+
+    @staticmethod
+    def _move_in(source: Path, final: Path) -> None:
+        """os.replace, retried on PermissionError (a scanner or indexer may briefly hold a handle on a fresh copy)."""
+        delay = _REPLACE_DELAY_S
+        for attempt in range(_REPLACE_TRIES):
+            try:
+                os.replace(source, final)
+                return
+            except PermissionError:
+                if attempt == _REPLACE_TRIES - 1:
+                    raise
+                time.sleep(delay)
+                delay *= 2
 
     def import_package(self, path: str | os.PathLike) -> ModelInfo:
         """Import a model package from a folder or a .zip."""

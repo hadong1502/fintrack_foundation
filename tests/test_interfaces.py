@@ -89,6 +89,8 @@ CORE_NAMES = [
     "AnnotationSettings", "VideoResult", "annotate_videos", "JobStatus", "JobRunner",
     # fine-tuning
     "FineTuneSettings", "FineTuneResult", "fine_tune",
+    "FineTuneCancelled", "FineTunePlan", "plan_fine_tune", "heldout_split", "mean_pixel_error", "PRESET_EPOCHS",
+    "LEARNING_RATE", "FINAL_LEARNING_RATE", "SECONDS_PER_IMAGE", "FIXED_OVERHEAD_S", "SPLIT_SEED",
 ]
 
 
@@ -132,6 +134,9 @@ FUNCTION_SIGNATURES = {
         ("project", REQUIRED), ("parent", REQUIRED), ("library", REQUIRED), ("settings", REQUIRED),
         ("progress", None), ("cancel", None), ("device", None),
     ],
+    "heldout_split": [("keys", REQUIRED), ("test_fraction", REQUIRED), ("min_test_frames", REQUIRED), ("seed", 0)],
+    "plan_fine_tune": [("project", REQUIRED), ("parent", REQUIRED), ("library", REQUIRED), ("settings", REQUIRED)],
+    "mean_pixel_error": [("truth", REQUIRED), ("predicted", REQUIRED)],
 }
 
 
@@ -187,6 +192,7 @@ METHOD_SIGNATURES = {
     ("ModelLibrary", "register", "method"): [("package_dir", REQUIRED)],
     ("ModelLibrary", "replay_set", "method"): [("name", REQUIRED)],
     ("Predictor", "__init__", "init"): [("model", REQUIRED), ("device", None)],
+    ("FineTunePlan", "estimate_seconds", "method"): [("device", REQUIRED)],
     ("Predictor", "predict", "method"): [
         ("frames", REQUIRED), ("return_scoremaps", False), ("offset", (0.0, 0.0)),
     ],
@@ -229,6 +235,7 @@ PROPERTIES = [
     ("CancelToken", "cancelled"),
     ("JobRunner", "status"),
     ("JobRunner", "progress"),
+    ("FineTunePlan", "n_train"),
 ]
 
 
@@ -267,7 +274,11 @@ DATACLASS_FIELDS = {
     "VideoResult": [("video", REQUIRED), ("ok", REQUIRED), ("outputs", ()), ("error", None)],
     "FineTuneSettings": [
         ("name", REQUIRED), ("preset", "standard"), ("training_data", "replay"), ("test_fraction", 0.10),
-        ("min_test_frames", 5),
+        ("min_test_frames", 5), ("full_set_dir", None),
+    ],
+    "FineTunePlan": [
+        ("n_approved", REQUIRED), ("n_test", REQUIRED), ("n_train_new", REQUIRED), ("n_extra", REQUIRED),
+        ("epochs", REQUIRED), ("heldout", REQUIRED), ("train", REQUIRED),
     ],
     "FineTuneResult": [("model", REQUIRED), ("heldout_error_px", REQUIRED), ("parent_heldout_error_px", REQUIRED)],
     "VideoEntry": [("video_id", REQUIRED), ("path", REQUIRED), ("missing", REQUIRED)],
@@ -309,6 +320,7 @@ EXCEPTION_PARENTS = [
     ("ModelError", "FintrackError"),
     ("ReadOnlyModelError", "ModelError"),
     ("JobBusyError", "FintrackError"),
+    ("FineTuneCancelled", "FintrackError"),
 ]
 
 
@@ -370,6 +382,23 @@ def test_keypoint_has_display_colour(keypoint):
 
 def test_project_schema_version_is_one():
     assert _core().PROJECT_SCHEMA_VERSION == 1
+
+
+def test_fine_tune_presets_and_rates():
+    core = _core()
+    assert (core.PRESET_EPOCHS, core.LEARNING_RATE, core.FINAL_LEARNING_RATE, core.SPLIT_SEED) == (
+        {
+            "replay": {"quick": 3, "standard": 8, "thorough": 20},
+            "full": {"quick": 1, "standard": 2, "thorough": 5},
+            "none": {"quick": 30, "standard": 80, "thorough": 200},
+        },
+        1e-5, 1e-6, 0,
+    )
+
+
+def test_fine_tune_time_estimate_constants():
+    core = _core()
+    assert (core.SECONDS_PER_IMAGE, core.FIXED_OVERHEAD_S) == ({"cuda": 0.5, "cpu": 5.0}, 60.0)
 
 
 def test_demo_window_is_fifteen_frames():

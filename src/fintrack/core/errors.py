@@ -25,3 +25,7 @@ class ReadOnlyModelError(ModelError):
 
 class JobBusyError(FintrackError):
     """A background job was submitted while another one is running."""
+
+
+class FineTuneCancelled(FintrackError):
+    """A fine-tune was cancelled before it finished; no model was registered."""

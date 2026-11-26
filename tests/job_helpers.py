@@ -188,3 +188,44 @@ def record_args(progress, cancel, videos, model, output_dir, settings, device=No
             f,
         )
     return []
+
+
+def _register_model(library_root, settings):
+    """Write a tiny model package named `settings.name` into a temp folder and register it in the library."""
+    import tempfile
+    from pathlib import Path
+
+    from fintrack.core import ModelLibrary, write_model_package
+
+    work = Path(tempfile.mkdtemp())
+    (work / "w.pt").write_bytes(b"w")
+    (work / "c.yaml").write_text("x: 1\n")
+    info = write_model_package(
+        work / "pkg", name=settings.name, weights=work / "w.pt", config=work / "c.yaml", parent="base",
+        training_data="fake fine-tune", heldout_error_px=1.5,
+    )
+    return ModelLibrary(library_root).register(info.path)
+
+
+def fake_fine_tune(progress, cancel, project_dir, parent_name, library_root, settings, device=None):
+    """Stand-in for run_fine_tune: registers a small model named settings.name; held-out error 1.234 px, parent 2.5 px."""
+    from fintrack.core.finetune import FineTuneResult
+
+    return FineTuneResult(_register_model(library_root, settings), 1.234, 2.5)
+
+
+def fake_fine_tune_losses(progress, cancel, project_dir, parent_name, library_root, settings, device=None):
+    """Report 3 progress messages that carry a loss, then behave like fake_fine_tune."""
+    for i in range(3):
+        progress(Progress((i + 1) / 4, f"step {i}", loss=1.0 / (i + 1)))
+        time.sleep(0.15)
+    return fake_fine_tune(progress, cancel, project_dir, parent_name, library_root, settings, device)
+
+
+def fake_fine_tune_wait(progress, cancel, project_dir, parent_name, library_root, settings, device=None):
+    """Sleep (up to 60 s) until cancelled; return None like run_fine_tune does on cancel."""
+    for _ in range(600):
+        if cancel.cancelled:
+            return None
+        time.sleep(0.1)
+    return None
