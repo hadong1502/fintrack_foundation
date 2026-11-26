@@ -21,6 +21,7 @@ from fintrack.ui.labeling_window import LabelingWindow
 
 TILE_WIDTH = 240  # thumbnail width in pixels: full-size frames are scaled once and never kept
 _SPACING = 8
+_TILE_FRAME = 16  # tile width beyond the thumbnail: flag border, selection ring, margins
 _FLAG_COLOR = "#d9382c"
 _CLEAN_COLOR = "#8a8a8a"
 _SELECTED_COLOR = "#1e66f5"  # selection ring inside the tile: distinct from the QC-flag border (red / grey)
@@ -79,7 +80,7 @@ class _Tile(QFrame):
         self._current = False
         self.selected = False
         self.setObjectName("tile")
-        self.setFixedWidth(TILE_WIDTH + 16)
+        self.setFixedWidth(TILE_WIDTH + _TILE_FRAME)
         # the tile's own border shows the QC flags; the body inside it carries the selection ring
         self.body = QFrame(self)
         self.body.setObjectName("tileBody")
@@ -235,7 +236,7 @@ class ReviewGrid(QWidget):
 
     def _reflow(self) -> None:
         width = self._scroll.viewport().width()
-        cell = TILE_WIDTH + 12 + _SPACING
+        cell = TILE_WIDTH + _TILE_FRAME + _SPACING
         self._columns = max(1, (width - _SPACING) // cell)
         for i, tile in enumerate(self.tiles):
             self._grid_layout.addWidget(tile, i // self._columns, i % self._columns)
