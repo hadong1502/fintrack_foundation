@@ -389,10 +389,12 @@ class LabelingWindow(QWidget):
         }
         if not edited:
             return True  # never save an unedited video: an empty label set would delete its folder
-        merged = dict(self._saved_labels(video))
-        merged.update(edited)
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
+            # re-read the labels on disk: another window may have saved frames since this one opened, and only the
+            # frames edited here may change
+            merged = dict(self.project.labels(video))
+            merged.update(edited)
             self.project.save_labels(video, merged)
         except Exception as exc:  # noqa: BLE001 - shown in the status line; edits stay in memory for the next save
             self._save_error = f"Could not save labels: {exc}"

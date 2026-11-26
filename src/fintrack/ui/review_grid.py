@@ -245,8 +245,19 @@ class ReviewGrid(QWidget):
         if not self.tiles:
             return
         tile = self.tiles[self.current]
+        key = (tile.video_id, tile.frame)
+        open_window = self.labeling_window
+        if open_window is not None and open_window.isVisible():
+            # one labeling window at a time: the same frame raises it; another frame closes (and saves) it first
+            if open_window.items != [key] and open_window.close():
+                self._refresh_after_labeling(open_window)
+            else:
+                tile.set_decision("relabel")
+                open_window.raise_()
+                open_window.activateWindow()
+                return
         try:
-            window = LabelingWindow(self.project, [(tile.video_id, tile.frame)])  # top-level; we keep the reference
+            window = LabelingWindow(self.project, [key])  # top-level; we keep the reference
         except Exception as exc:  # noqa: BLE001 - never let an exception escape a key press
             self.status_label.setText(f"Could not open the labeling window: {exc}")
             return
@@ -258,18 +269,26 @@ class ReviewGrid(QWidget):
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is self._scroll.viewport() and event.type() == QEvent.Type.Resize:
             self._reflow()
-        if obj is self.labeling_window and event.type() == QEvent.Type.Hide:
-            QTimer.singleShot(0, self._refresh_after_labeling)
+        if isinstance(obj, LabelingWindow) and event.type() == QEvent.Type.Hide:
+            QTimer.singleShot(0, lambda window=obj: self._refresh_after_labeling(window))
         return False
 
-    def _refresh_after_labeling(self) -> None:
-        window = self.labeling_window
+    def _refresh_after_labeling(self, window: LabelingWindow | None = None) -> None:
+        window = window if window is not None else self.labeling_window
         if window is None or window.isVisible():
             return
+        decisions = self.project.review_decisions()
         for video_id, frame in window.items:
             for tile in self.tiles:
                 if (tile.video_id, tile.frame) == (video_id, frame):
                     self._refresh_tile(tile)
+                    # saving the labels may have changed the stored decision (an edited approved frame becomes
+                    # "relabel"): what is on disk is now the baseline, the tile keeps the decision shown
+                    key = (video_id, frame)
+                    if key in decisions:
+                        self._saved[key] = decisions[key]
+                    else:
+                        self._saved.pop(key, None)
 
     # -- saving --------------------------------------------------------------------------------------------------
     def save(self) -> bool:
