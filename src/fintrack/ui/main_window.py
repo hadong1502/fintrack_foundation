@@ -68,11 +68,16 @@ class MainWindow(QMainWindow):
             self.annotate_workspace.run_panel.jobStarted.connect(self.watch_jobs)
         if self.models_tab is not None and self.annotate_workspace is not None and self.annotate_workspace.demo_panel:
             self.models_tab.modelsChanged.connect(self.annotate_workspace.demo_panel.refresh_models)
+        selection = None if self.finetune_workspace is None else self.finetune_workspace.selection_panel
+        if selection is not None and self.models_tab is not None:
+            self.models_tab.modelsChanged.connect(selection.refresh)  # Auto-adjust follows the default model
         panel = None if self.finetune_workspace is None else self.finetune_workspace.finetune_panel
         if panel is not None:
             panel.jobStarted.connect(self.watch_jobs)
             if self.models_tab is not None:
                 panel.modelAdded.connect(lambda _model: self.models_tab.refresh())
+            if selection is not None:
+                panel.modelAdded.connect(lambda _model: selection.refresh())
                 self.models_tab.modelsChanged.connect(panel.refresh_models)
             if self.annotate_workspace is not None and self.annotate_workspace.demo_panel:
                 panel.modelAdded.connect(lambda _model: self.annotate_workspace.demo_panel.refresh_models())

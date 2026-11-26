@@ -46,6 +46,7 @@ class FrameSelectionPanel(QWidget):
         self.library = library
         self.device = device
         self._predictors: dict[tuple[str, str | None], Predictor] = {}
+        self._auto_busy = False  # an Auto-adjust run is in progress
         self.add_button = QPushButton("Add frame", self)
         self.auto_box = QSpinBox(self)
         self.auto_box.setRange(1, 1000)
@@ -79,6 +80,8 @@ class FrameSelectionPanel(QWidget):
         self.remove_button.clicked.connect(self.remove_selected)
         self.label_button.clicked.connect(self.open_labeling)
         self.review_button.clicked.connect(self.open_review)
+        # this tab has no demo panel: the recipe panel's Auto-adjust uses this panel's predictor cache (story 39)
+        workspace.recipe_panel.auto_button.clicked.connect(self.run_auto_adjust)
         workspace.sourceChanged.connect(self.refresh)
         self.refresh()
 
@@ -98,6 +101,7 @@ class FrameSelectionPanel(QWidget):
         for w in (self.add_button, self.auto_button, self.auto_box, self.remove_button):
             w.setEnabled(enabled)
         self.label_button.setEnabled(bool(self._label_items()))
+        self._update_auto_adjust()
         project = self.workspace.project
         self.review_button.setEnabled(any(project.labels(v.video_id) for v in project.videos()))
 
@@ -230,6 +234,55 @@ class FrameSelectionPanel(QWidget):
         if key not in self._predictors:
             self._predictors[key] = self.predictor_factory(info, device)
         return self._predictors[key]
+
+    def _update_auto_adjust(self) -> None:
+        """Auto-adjust needs a shown video and a default model in the library."""
+        if getattr(self.workspace, "demo_panel", None) is not None:
+            return  # a demo panel owns the button on that workspace
+        has_model = self.library is not None and self.library.default() is not None
+        self.workspace.recipe_panel.auto_button.setEnabled(
+            self._video_id() is not None and has_model and not self._auto_busy
+        )
+
+    def run_auto_adjust(self) -> None:
+        """Auto-adjust the current video with the default model and preview the result for Accept or Cancel."""
+        from fintrack.ui.demo_panel import suggest_recipe
+
+        ws = self.workspace
+        video_id, source = self._video_id(), ws.current_source()
+        if self._auto_busy or video_id is None or getattr(ws, "demo_panel", None) is not None:
+            return
+        self._auto_busy = True
+        self._update_auto_adjust()
+        try:
+            self.status_label.setText("Loading model...")
+            QApplication.processEvents()
+            try:
+                predictor = self._predictor()
+            except Exception as exc:  # noqa: BLE001 - never raise out of the click
+                self.status_label.setText(f"Could not load the model: {exc}")
+                return
+            if predictor is None:
+                self.status_label.setText("No model available: import or select one in the Models tab.")
+                return
+            if ws.current_source() is not source or self._video_id() != video_id:
+                self.status_label.setText("")  # the video changed while the model loaded
+                return
+            self.status_label.setText("Auto-adjusting...")
+            QApplication.processEvents()
+            try:
+                recipe = suggest_recipe(ws, predictor)
+            except Exception as exc:  # noqa: BLE001
+                self.status_label.setText(f"Auto-adjust failed: {exc}")
+                return
+            if ws.current_source() is not source or self._video_id() != video_id:
+                self.status_label.setText("")  # the video changed during the run: drop the stale suggestion
+                return
+            ws.recipe_panel.preview_recipe(recipe)
+            self.status_label.setText("Auto-adjust: previewing the best recipe. Accept or cancel.")
+        finally:
+            self._auto_busy = False
+            self._update_auto_adjust()
 
     def run_auto_select(self) -> None:
         video_id, ws = self._video_id(), self.workspace
