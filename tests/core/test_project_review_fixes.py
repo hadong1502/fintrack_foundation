@@ -109,3 +109,51 @@ def test_save_gives_up_with_a_project_error_and_leaves_no_temp_file(tmp_path, mo
         project.save()
     assert count["n"] == 6  # the same number of tries as the model library's install
     assert not list(project.folder.glob(f"{PROJECT_FILE}.*.tmp"))
+
+
+# -- I2 (controller ruling: opt-in review_changed) -----------------------------------------------------------------
+def _labeled(tmp_path):
+    project = Project.create(tmp_path / "proj")
+    (vid,) = project.add_videos([write_avi(tmp_path / "fish.avi", n=20)])
+    project.save_labels(vid, {3: _pose(5.0), 7: _pose(6.0)})
+    project.set_review_decision(vid, 3, "approved")
+    project.set_review_decision(vid, 7, "approved")
+    return project, vid
+
+
+def _pose_missing(value: float, k: int) -> Pose:
+    xy = np.full((len(KEYPOINTS), 2), value)
+    xy[k] = np.nan
+    return Pose(xy=xy)
+
+
+def test_review_changed_turns_a_changed_approved_frame_into_relabel(tmp_path):
+    project, vid = _labeled(tmp_path)
+    project.save_labels(vid, {3: _pose(9.0), 7: _pose(6.0)}, review_changed=True)
+    assert project.review_decisions() == {(vid, 3): "relabel", (vid, 7): "approved"}
+    assert Project.open(project.folder).review_decisions() == {(vid, 3): "relabel", (vid, 7): "approved"}
+    assert sorted(project.approved_labels()[vid]) == [7]
+
+
+def test_review_changed_compares_missing_points_nan_aware(tmp_path):
+    project = Project.create(tmp_path / "proj")
+    (vid,) = project.add_videos([write_avi(tmp_path / "fish.avi", n=20)])
+    project.save_labels(vid, {3: _pose_missing(5.0, 4), 7: _pose(6.0)})
+    project.set_review_decision(vid, 3, "approved")
+    project.set_review_decision(vid, 7, "approved")
+    project.save_labels(vid, {3: _pose_missing(5.0, 4), 7: _pose_missing(6.0, 2)}, review_changed=True)
+    assert project.review_decisions() == {(vid, 3): "approved", (vid, 7): "relabel"}
+
+
+def test_review_changed_leaves_rejected_and_unreviewed_frames_alone(tmp_path):
+    project, vid = _labeled(tmp_path)
+    project.set_review_decision(vid, 7, "rejected")
+    project.save_labels(vid, {3: _pose(5.0), 7: _pose(1.0), 9: _pose(2.0)}, review_changed=True)
+    assert project.review_decisions() == {(vid, 3): "approved", (vid, 7): "rejected"}
+
+
+def test_without_review_changed_an_edited_approved_frame_stays_approved(tmp_path):
+    """The default keeps ticket #11's contract (test_approved_labels_reflects_edited_poses)."""
+    project, vid = _labeled(tmp_path)
+    project.save_labels(vid, {3: _pose(9.0), 7: _pose(6.0)})
+    assert project.review_decisions() == {(vid, 3): "approved", (vid, 7): "approved"}

@@ -333,8 +333,12 @@ class Project:
             return {}
         return {frame_from_image_name(name): pose for name, pose in read_collected_data(file).items()}
 
-    def save_labels(self, video_id: str, labels: Mapping[int, Pose]) -> None:
-        """Replaces the video's label set: an adjusted full-frame PNG per labeled frame (current recipe), then CollectedData."""
+    def save_labels(self, video_id: str, labels: Mapping[int, Pose], *, review_changed: bool = False) -> None:
+        """Replaces the video's label set: an adjusted full-frame PNG per labeled frame (current recipe), then CollectedData.
+
+        With review_changed=True, an approved frame whose pose changed (NaN-aware) gets the decision "relabel", saved
+        in the project file: an edit must be reviewed again before it is trained on. The labeling window sets it.
+        """
         import shutil
         from dataclasses import replace
 
@@ -360,10 +364,32 @@ class Project:
                 if not ok:
                     raise OSError(f"Cannot encode label image for frame {f}")
                 buf.tofile(str(self.label_image_path(video_id, f)))
+        before = self.labels(video_id) if review_changed else {}
         write_collected_data(folder / f"{COLLECTED_DATA}.h5", poses)
         for png in folder.glob("img*.png"):
             if png.name not in poses:
                 png.unlink()
+        if review_changed:
+            self.reset_changed_approvals(video_id, before, {f: labels[f] for f in frames})
+
+    def reset_changed_approvals(self, video_id: str, before: Mapping[int, Pose], after: Mapping[int, Pose]) -> None:
+        """Approved frames of `after` whose pose differs from `before` (NaN-aware; absent counts as different) get the
+        decision "relabel"; the project file is saved when any changed. What save_labels(review_changed=True) does."""
+        self._raw(video_id)
+        review = self._data.get("review", {}).get(video_id, {})
+        changed = False
+        for frame, pose in after.items():
+            key = str(int(frame))
+            if review.get(key) != "approved":
+                continue
+            old = before.get(int(frame))
+            if old is None or not np.array_equal(
+                np.asarray(old.xy, float), np.asarray(pose.xy, float), equal_nan=True
+            ):
+                review[key] = "relabel"
+                changed = True
+        if changed:
+            self._changed()
 
     def label_image_path(self, video_id: str, frame: int) -> Path:
         """<project>/labels/<video_id>/img000123.png (the file need not exist)."""

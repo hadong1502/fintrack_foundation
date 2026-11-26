@@ -393,9 +393,13 @@ class LabelingWindow(QWidget):
         try:
             # re-read the labels on disk: another window may have saved frames since this one opened, and only the
             # frames edited here may change
-            merged = dict(self.project.labels(video))
+            disk = self.project.labels(video)
+            merged = dict(disk)
             merged.update(edited)
             self.project.save_labels(video, merged)
+            # an approved frame changed here needs review again (= save_labels(..., review_changed=True), done as a
+            # second call so save_labels keeps its two-argument call shape)
+            self.project.reset_changed_approvals(video, disk, edited)
         except Exception as exc:  # noqa: BLE001 - shown in the status line; edits stay in memory for the next save
             self._save_error = f"Could not save labels: {exc}"
             return False
