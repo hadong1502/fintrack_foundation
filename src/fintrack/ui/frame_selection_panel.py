@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from fintrack.core import ModelInfo, Predictor, VideoError, auto_select
 from fintrack.ui.labeling_window import LabelingWindow
+from fintrack.ui.review_grid import ReviewGrid
 
 DEFAULT_FRAMES_PER_VIDEO = 20
 _FRAME_ROLE = Qt.ItemDataRole.UserRole
@@ -39,6 +40,7 @@ class FrameSelectionPanel(QWidget):
         super().__init__(parent)
         self.predictor_factory = predictor_factory
         self.labeling_window = None
+        self.review_grid = None
         self.workspace = workspace
         self.library = library
         self.device = device
@@ -53,6 +55,8 @@ class FrameSelectionPanel(QWidget):
         self.list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.remove_button = QPushButton("Remove selected", self)
         self.label_button = QPushButton("Label frames", self)
+        self.review_button = QPushButton("Review labels", self)
+        self.review_button.setEnabled(False)
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
 
@@ -66,12 +70,14 @@ class FrameSelectionPanel(QWidget):
         layout.addWidget(self.list)
         layout.addWidget(self.remove_button)
         layout.addWidget(self.label_button)
+        layout.addWidget(self.review_button)
         layout.addWidget(self.status_label)
 
         self.add_button.clicked.connect(self.add_current_frame)
         self.auto_button.clicked.connect(self.run_auto_select)
         self.remove_button.clicked.connect(self.remove_selected)
         self.label_button.clicked.connect(self.open_labeling)
+        self.review_button.clicked.connect(self.open_review)
         workspace.sourceChanged.connect(self.refresh)
         self.refresh()
 
@@ -91,6 +97,28 @@ class FrameSelectionPanel(QWidget):
         for w in (self.add_button, self.auto_button, self.auto_box, self.remove_button):
             w.setEnabled(enabled)
         self.label_button.setEnabled(bool(self._label_items()))
+        project = self.workspace.project
+        self.review_button.setEnabled(any(project.labels(v.video_id) for v in project.videos()))
+
+    def open_review(self) -> None:
+        """Opens the label review grid (top-level; kept in `review_grid`), or raises the one that is open."""
+        grid = self.review_grid
+        if grid is not None and grid.isVisible():
+            grid.raise_()
+            grid.activateWindow()
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.status_label.setText("Loading labels...")
+            QApplication.processEvents()
+            self.review_grid = ReviewGrid(self.workspace.project)
+            self.status_label.setText("")
+        except Exception as exc:  # noqa: BLE001 - never let an exception escape the click
+            self.status_label.setText(f"Could not open the review grid: {exc}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.review_grid.show()
 
     def _label_items(self) -> list[tuple[str, int]]:
         project = self.workspace.project
@@ -172,6 +200,9 @@ class FrameSelectionPanel(QWidget):
         window = self.labeling_window
         if window is not None and window.isVisible():
             window.close()  # saves its edits; if that fails and the user says No it stays open on its own
+        grid = self.review_grid
+        if grid is not None and grid.isVisible():
+            grid.close()  # saves its decisions
         self._predictors.clear()
 
     def _predictor(self) -> Predictor | None:

@@ -9,9 +9,10 @@ from fintrack.ui.main_window import MainWindow
 from fintrack.ui.models_tab import ModelsTab
 from fintrack.ui.pose_overlay import PoseOverlay
 from fintrack.ui.recipe_panel import RecipePanel
+from fintrack.ui.review_grid import ReviewGrid
 from fintrack.ui.run_panel import RunPanel
 from fintrack.ui.start_dialog import StartDialog
 from fintrack.ui.video_list import VideoListWidget
 from fintrack.ui.workspace import VideoWorkspace
 
-__all__ = ["DemoPanel", "FilterPanel", "LabelingWindow", "MainWindow", "ModelsTab", "PoseOverlay", "RecipePanel", "RunPanel", "StartDialog", "VideoListWidget", "VideoWorkspace"]
+__all__ = ["DemoPanel", "FilterPanel", "LabelingWindow", "MainWindow", "ModelsTab", "PoseOverlay", "RecipePanel", "ReviewGrid", "RunPanel", "StartDialog", "VideoListWidget", "VideoWorkspace"]
