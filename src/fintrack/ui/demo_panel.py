@@ -37,6 +37,16 @@ class _Responsive:
         return self._predictor.predict(*args, **kwargs)
 
 
+def suggest_recipe(workspace, predictor: Predictor):
+    """Auto-adjust the workspace's current video starting from the recipe shown in its panel: the crop, CLAHE, invert
+    and motion view are kept, brightness/contrast/gamma are chosen (the UI processes events between predict calls)."""
+    base = workspace.recipe_panel.recipe()
+    background = workspace.project.background(workspace.videos.current_id()) if base.motion_view else None
+    return auto_adjust(
+        workspace.current_source(), _Responsive(predictor), n_frames=AUTO_FRAMES, background=background, base=base
+    )
+
+
 class DemoPanel(QWidget):
     """Runs the model on the current frame and draws the result; nothing is written to disk."""
 
@@ -232,7 +242,7 @@ class DemoPanel(QWidget):
         self.status_label.setText("Auto-adjusting…")
         QApplication.processEvents()
         try:
-            recipe = auto_adjust(source, _Responsive(predictor), n_frames=AUTO_FRAMES)
+            recipe = suggest_recipe(ws, predictor)
         except Exception as exc:
             self.status_label.setText(f"Auto-adjust failed: {exc}")
             return

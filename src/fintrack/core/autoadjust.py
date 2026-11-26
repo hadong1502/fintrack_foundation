@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -32,18 +33,25 @@ def auto_adjust(
     n_frames: int = 5,
     seed: int | None = None,
     background: np.ndarray | None = None,
+    base: AdjustmentRecipe | None = None,
 ) -> AdjustmentRecipe:
-    """The recipe in AUTO_GRID with the highest mean likelihood over `n_frames` random frames of `video`.
+    """`base` (the video's current recipe; identity if None) with the brightness, contrast and gamma of the AUTO_GRID
+    entry that gives the highest mean likelihood over `n_frames` random frames of `video`.
 
-    One predict call per recipe (frames batched). Motion view is never switched on here, so `background` is
-    accepted for the caller's convenience but not needed. Writes nothing.
+    The crop, CLAHE, invert and motion view of `base` are kept, and every candidate is scored on the frames as the
+    model sees them with those settings (cropped). `background` is needed only when `base` has motion view on.
+    One predict call per candidate (frames batched). Writes nothing.
     """
+    base = base if base is not None else AdjustmentRecipe()
+    candidates = [
+        replace(base, brightness=g.brightness, contrast=g.contrast, gamma=g.gamma) for g in AUTO_GRID
+    ]
     n = video.n_frames
     k = max(1, min(n_frames, n))
     indices = sorted(int(i) for i in np.random.default_rng(seed).choice(n, size=k, replace=False))
     frames = [video.frame(i) for i in indices]
-    best, best_score = AUTO_GRID[0], -np.inf
-    for recipe in AUTO_GRID:
+    best, best_score = candidates[0], -np.inf
+    for recipe in candidates:
         adjusted = [apply_recipe(f, recipe, background) for f in frames]
         predictions = predictor.predict(adjusted)
         score = float(np.mean([np.nanmean(p.pose.likelihood) for p in predictions]))
