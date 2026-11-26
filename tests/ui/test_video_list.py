@@ -136,5 +136,5 @@ def test_main_window_with_project_has_workspaces(qtbot, tmp_path):
     titles = [window.tabs.tabText(i) for i in range(window.tabs.count())]
     assert (isinstance(window.annotate_workspace, VideoWorkspace), titles) == (
         True,
-        ["Annotate", "Fine-tune", "Models", "Settings"],
+        ["Annotate", "Fine-tune", "Models", "Settings", "Kinematics"],
     )

@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from fintrack.core import DeviceInfo, ModelLibrary, Project
     from fintrack.ui.workspace import VideoWorkspace
 
-TAB_TITLES = ("Annotate", "Fine-tune", "Models", "Settings")
+TAB_TITLES = ("Annotate", "Fine-tune", "Models", "Settings", "Kinematics")
 
 # Open main windows, keyed by id. A main window stays alive until it is closed, even when the code that opened
 # it (e.g. the start dialog) drops its reference; closing deletes it and removes it from here.
@@ -44,6 +44,7 @@ class MainWindow(QMainWindow):
         self.library = library
         self.device = device
         self.models_tab = None
+        self.kinematics_tab = None
         self.jobs = JobRunner()  # one background job at a time per window
         self.confirm_close: Callable[[str], bool] = self._ask_close  # replaceable in tests
         self.setWindowTitle("fintrack" if project is None else f"fintrack - {project.name}")
@@ -167,6 +168,11 @@ class MainWindow(QMainWindow):
             from fintrack.ui.settings_tab import SettingsTab
 
             return SettingsTab(self.library)
+        if self.project is not None and title == "Kinematics":
+            from fintrack.ui.kinematics import KinematicsTab
+
+            self.kinematics_tab = KinematicsTab(self.project)
+            return self.kinematics_tab
         return _placeholder(title)
 
 
