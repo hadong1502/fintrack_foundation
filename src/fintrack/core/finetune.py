@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, TypeVar
 import numpy as np
 
 from fintrack.core.errors import ModelError
+from fintrack.core.predictor import Predictor
 from fintrack.core.types import ModelInfo
 
 if TYPE_CHECKING:
@@ -49,6 +50,9 @@ class FineTuneResult:
     parent_heldout_error_px: float
 
 
+_predictor_factory = Predictor  # test seam: (ModelInfo, device) -> object with predict(frames)
+
+
 def fine_tune(
     project: Project,
     parent: ModelInfo,
@@ -58,6 +62,19 @@ def fine_tune(
     cancel: CancelToken | None = None,
     device: str | None = None,
 ) -> FineTuneResult:
+    raise NotImplementedError("implemented by ticket #13")
+
+
+def run_fine_tune(
+    progress,
+    cancel,
+    project_dir: str,
+    parent_name: str,
+    library_root: str,
+    settings: FineTuneSettings,
+    device: str | None = None,
+) -> FineTuneResult | None:
+    """JobRunner adapter: reopen project and library by path; None when cancelled."""
     raise NotImplementedError("implemented by ticket #13")
 
 
