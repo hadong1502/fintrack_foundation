@@ -16,4 +16,4 @@ from fintrack.ui.start_dialog import StartDialog
 from fintrack.ui.video_list import VideoListWidget
 from fintrack.ui.workspace import VideoWorkspace
 
-__all__ = ["DemoPanel", "FilterPanel", "FineTunePanel","LabelingWindow", "MainWindow", "ModelsTab", "PoseOverlay", "RecipePanel", "ReviewGrid", "RunPanel", "StartDialog", "VideoListWidget", "VideoWorkspace"]
+__all__ = ["DemoPanel", "FilterPanel", "FineTunePanel", "LabelingWindow", "MainWindow", "ModelsTab", "PoseOverlay", "RecipePanel", "ReviewGrid", "RunPanel", "StartDialog", "VideoListWidget", "VideoWorkspace"]
