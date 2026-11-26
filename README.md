@@ -12,23 +12,19 @@ Status: in development.
 ## Install
 
 fintrack runs in its own conda environment called `fintrack`, separate from your other DeepLabCut environments.
-Open an Anaconda Prompt and run these steps once (Windows):
+Open an Anaconda Prompt, go to the fintrack folder and run this once (Windows):
 
-1. Go to the fintrack folder, then create the environment:
+```
+conda env create -f environment.yml
+```
 
-   ```
-   conda env create -f environment.yml
-   conda activate fintrack
-   ```
-
-2. Install fintrack into that environment:
-
-   ```
-   pip install -e .
-   ```
+This one command creates the environment and installs fintrack into it. Start it as described under First start.
 
 Notes:
 
+- To update fintrack after getting a new version of this folder, run `pip install -e .` in the fintrack folder with
+  the environment active (`conda activate fintrack`). This is needed only when the update changes fintrack's
+  requirements or commands; code changes take effect without it.
 - **Do not upgrade DeepLabCut.** The environment pins DeepLabCut `3.0.0rc3`; fine-tuning relies on that version's
   internals. With another version, fine-tuning stops with the message "Fine-tuning needs DeepLabCut 3.0.0rc3".
 - For the GPU you need an up-to-date NVIDIA driver. Without a GPU, fintrack runs on the CPU (slower).

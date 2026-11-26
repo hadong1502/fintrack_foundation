@@ -17,3 +17,4 @@ dependencies:
       - tifffile
       - pytest
       - pytest-qt
+      - -e .  # fintrack itself (editable; the path is relative to this file)
