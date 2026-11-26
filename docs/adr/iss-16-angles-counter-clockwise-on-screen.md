@@ -1,0 +1,3 @@
+# Kinematic angles are positive counter-clockwise as seen on screen, opposite to the thesis values
+
+Image coordinates have y pointing down. The lab's thesis code applied the counter-clockwise `arctan2` formula directly to pixel coordinates, so its positive angles appear clockwise on screen. fintrack flips y first, so a positive angle or lateral position is counter-clockwise, or to the left of the body axis, as the user sees it. As a result, every angle and signed distance fintrack exports has the opposite sign to the thesis's published numbers. The convention is stated in each export's settings file.
