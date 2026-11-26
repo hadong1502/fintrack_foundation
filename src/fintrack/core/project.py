@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -26,6 +27,9 @@ PROJECT_SCHEMA_VERSION: int = 1
 PROJECT_FILE = "fintrack_project.json"
 REVIEW_DECISIONS = ("approved", "relabel", "rejected")
 _PROJECT_LEVEL_SECTIONS = frozenset({"annotation_settings"})  # top-level dicts not keyed by video id
+REMOVED_LABELS_PREFIX = "_removed-"  # labels/_removed-<id>-<YYYYmmdd-HHMMSS>: a removed video's labels, never read
+_REPLACE_TRIES = 6  # os.replace tries on PermissionError, as in ModelLibrary._move_in
+_REPLACE_DELAY_S = 0.2  # doubles after every failed try
 
 
 @dataclass(frozen=True)
@@ -109,7 +113,7 @@ class Project:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(self._data, fh, indent=2, ensure_ascii=False)
-            os.replace(tmp, file)
+            _replace_with_retry(tmp, file)
         except OSError as exc:
             Path(tmp).unlink(missing_ok=True)
             raise ProjectError(f"Cannot save project file {file}: {exc}") from exc
@@ -183,7 +187,21 @@ class Project:
         return [r["video_id"] for r in staged]
 
     def remove_video(self, video_id: str) -> None:
+        """Forget the video and its recipe, frame selection and review decisions. Its labels folder is kept on disk as
+        labels/_removed-<id>-<YYYYmmdd-HHMMSS>, so a later video that gets the same id starts without labels."""
         rec = self._raw(video_id)
+        folder = self._labels_dir(video_id)
+        if folder.exists():
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            target = folder.with_name(f"{REMOVED_LABELS_PREFIX}{video_id}-{stamp}")
+            n = 2
+            while target.exists():
+                target = folder.with_name(f"{REMOVED_LABELS_PREFIX}{video_id}-{stamp}-{n}")
+                n += 1
+            try:
+                os.replace(folder, target)
+            except OSError as exc:
+                raise ProjectError(f"Cannot remove {video_id}: its labels folder {folder} is in use ({exc})") from exc
         self._data["videos"].remove(rec)
         for key, value in self._data.items():
             if key not in _PROJECT_LEVEL_SECTIONS and isinstance(value, dict):
@@ -396,3 +414,17 @@ class Project:
         """Append an annotation-run record and save the project file."""
         self._data.setdefault("runs", []).append(dict(record))
         self._changed()
+
+
+def _replace_with_retry(source: str | os.PathLike, target: str | os.PathLike) -> None:
+    """os.replace, retried on PermissionError (antivirus, a sync client or another reader may briefly hold the file)."""
+    delay = _REPLACE_DELAY_S
+    for attempt in range(_REPLACE_TRIES):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_TRIES - 1:
+                raise
+            time.sleep(delay)
+            delay *= 2
