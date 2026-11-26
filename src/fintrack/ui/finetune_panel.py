@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Callable
 
@@ -333,10 +334,19 @@ class FineTunePanel(QWidget):
                 self.result_label.setText("Fine-tune cancelled. No model was added.")
             else:
                 self.progress_bar.setValue(100)
-                self.result_label.setText(
-                    f"New model {result.model.name}: {result.heldout_error_px:.2f} px on {n_test} held-out frames "
-                    f"(parent {parent_name}: {result.parent_heldout_error_px:.2f} px)"
+                text = (
+                    f"New model {result.model.name}: {_px(result.heldout_error_px)} on {n_test} held-out frames "
+                    f"(parent {parent_name}: {_px(result.parent_heldout_error_px)})"
                 )
+                reason = getattr(result, "evaluation_error", None)
+                if reason:
+                    text += f". Held-out scoring incomplete: {reason}"
+                self.result_label.setText(text)
         self.refresh_models()
         if result is not None:
             self.modelAdded.emit(result.model)
+
+
+def _px(value: float) -> str:
+    """'1.23 px', or 'n/a' when the error could not be measured (NaN)."""
+    return f"{value:.2f} px" if math.isfinite(value) else "n/a"

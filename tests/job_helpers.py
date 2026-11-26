@@ -214,6 +214,15 @@ def fake_fine_tune(progress, cancel, project_dir, parent_name, library_root, set
     return FineTuneResult(_register_model(library_root, settings), 1.234, 2.5)
 
 
+def fake_fine_tune_eval_error(progress, cancel, project_dir, parent_name, library_root, settings, device=None):
+    """Like fake_fine_tune, but scoring the new model on the held-out frames failed (NaN, with the reason)."""
+    from fintrack.core.finetune import FineTuneResult
+
+    return FineTuneResult(
+        _register_model(library_root, settings), float("nan"), 2.5, "scoring the new model failed: CUDA out of memory"
+    )
+
+
 def fake_fine_tune_losses(progress, cancel, project_dir, parent_name, library_root, settings, device=None):
     """Report 3 progress messages that carry a loss, then behave like fake_fine_tune."""
     for i in range(3):

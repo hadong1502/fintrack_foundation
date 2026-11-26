@@ -49,8 +49,9 @@ class FineTuneSettings:
 @dataclass(frozen=True)
 class FineTuneResult:
     model: ModelInfo
-    heldout_error_px: float
+    heldout_error_px: float  # NaN when the held-out scoring failed (see evaluation_error)
     parent_heldout_error_px: float
+    evaluation_error: str | None = None  # why a held-out error could not be measured; the model is registered anyway
 
 
 _predictor_factory = Predictor  # test seam: (ModelInfo, device) -> object with predict(frames)
@@ -210,22 +211,41 @@ def fine_tune(
         train_seconds = time.monotonic() - started
         check_cancel()
 
+        # from here on the trained model is never lost: a scoring error leaves NaN and is reported
         report(_TRAIN_END, "Scoring on the held-out frames")
-        truth = {(vid, f): labels[vid][f] for vid, f in plan.heldout}
-        frames = {}
-        for vid, f in plan.heldout:
-            data = np.fromfile(str(project.label_image_path(vid, f)), np.uint8)
-            frames[(vid, f)] = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
         parent_config = parent.path / "pytorch_config.yaml"
-        eval_info = write_model_package(
-            root / "eval" / settings.name, name=settings.name, weights=snapshot, config=parent_config,
-            parent=parent.name,
-        )
-        child_error = _heldout_error(eval_info, resolved, frames, truth)
+        child_error = parent_error = float("nan")
+        eval_errors: list[str] = []
+        truth = {(vid, f): labels[vid][f] for vid, f in plan.heldout}
+        frames = None
+        try:
+            frames = {}
+            for vid, f in plan.heldout:
+                data = np.fromfile(str(project.label_image_path(vid, f)), np.uint8)
+                frame = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+                if frame is None:
+                    raise ValueError(f"cannot decode the label image of {vid} frame {f}")
+                frames[(vid, f)] = frame
+        except Exception as exc:  # noqa: BLE001  (a half-written or missing label PNG)
+            frames = None
+            eval_errors.append(f"reading the held-out frames failed: {exc}")
+        if frames is not None:
+            try:
+                eval_info = write_model_package(
+                    root / "eval" / settings.name, name=settings.name, weights=snapshot, config=parent_config,
+                    parent=parent.name,
+                )
+                child_error = _heldout_error(eval_info, resolved, frames, truth)
+            except Exception as exc:  # noqa: BLE001  (e.g. out of GPU memory)
+                eval_errors.append(f"scoring the new model failed: {exc}")
+            check_cancel()
+            report(0.95, "Scoring the parent on the held-out frames")
+            try:
+                parent_error = _heldout_error(parent, resolved, frames, truth)
+            except Exception as exc:  # noqa: BLE001
+                eval_errors.append(f"scoring the parent failed: {exc}")
         check_cancel()
-        report(0.95, "Scoring the parent on the held-out frames")
-        parent_error = _heldout_error(parent, resolved, frames, truth)
-        check_cancel()
+        evaluation_error = "; ".join(eval_errors) or None
 
         def finite(x: float) -> float | None:
             return float(x) if np.isfinite(x) else None
@@ -236,6 +256,7 @@ def fine_tune(
             "n_extra": plan.n_extra, "n_test": plan.n_test,
             "heldout": [f"{vid}:{frame}" for vid, frame in plan.heldout], "split_seed": SPLIT_SEED,
             "device": resolved, "train_seconds": train_seconds, "parent_heldout_error_px": finite(parent_error),
+            "evaluation_error": evaluation_error,
             "project": _project_id(project),
             "trained_on": sorted(
                 set(_lineage_keys(original_parent, project, "trained_on"))
@@ -263,8 +284,9 @@ def fine_tune(
                 f"The model was trained but could not be registered ({exc}). It was kept at {kept}. "
                 "Import it from the Models tab to keep it."
             ) from exc
-        report(1.0, f"Done: held-out error {child_error:.1f} px (parent {parent_error:.1f} px)")
-        return FineTuneResult(info, child_error, parent_error)
+        done = f"Done: held-out error {child_error:.1f} px (parent {parent_error:.1f} px)"
+        report(1.0, done if evaluation_error is None else f"{done}; {evaluation_error}")
+        return FineTuneResult(info, child_error, parent_error, evaluation_error)
     finally:
         try:
             _rmtree(root)
