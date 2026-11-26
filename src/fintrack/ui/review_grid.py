@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -121,6 +121,8 @@ class _Tile(QFrame):
 
 class ReviewGrid(QWidget):
     """Top-level window over `project`'s labels. Decisions are edited in memory and written by Save or on close."""
+
+    closed = Signal()  # the grid closed (after saving its decisions)
 
     def __init__(self, project: Project, parent=None):
         super().__init__(parent)
@@ -320,3 +322,4 @@ class ReviewGrid(QWidget):
             event.ignore()
             return
         super().closeEvent(event)
+        self.closed.emit()

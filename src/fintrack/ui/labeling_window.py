@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -56,6 +56,9 @@ class _Work:
 
 
 class LabelingWindow(QWidget):
+    labelsSaved = Signal(str)  # a video's labels were written (Ctrl+S, moving to another video, closing)
+    closed = Signal()  # the window closed (after saving)
+
     def __init__(
         self,
         project: Project,
@@ -410,6 +413,7 @@ class LabelingWindow(QWidget):
             if self.items[i][0] == video and w.edited:
                 w.edited = False
                 w.source = "saved"
+        self.labelsSaved.emit(video)
         return True
 
     def save(self) -> bool:
@@ -435,3 +439,4 @@ class LabelingWindow(QWidget):
             source.close()
         self._sources.clear()
         super().closeEvent(event)
+        self.closed.emit()

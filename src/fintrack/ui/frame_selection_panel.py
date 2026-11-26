@@ -123,6 +123,7 @@ class FrameSelectionPanel(QWidget):
             return
         finally:
             QApplication.restoreOverrideCursor()
+        self.review_grid.closed.connect(self._labels_may_have_changed)
         self.review_grid.show()
 
     def _label_items(self) -> list[tuple[str, int]]:
@@ -194,7 +195,16 @@ class FrameSelectionPanel(QWidget):
             self.status_label.setText("; ".join(skipped))
         finally:
             QApplication.restoreOverrideCursor()
+        self.labeling_window.labelsSaved.connect(self._labels_may_have_changed)
+        self.labeling_window.closed.connect(self._labels_may_have_changed)
         self.labeling_window.show()
+
+    def _labels_may_have_changed(self, *_args) -> None:
+        """The labeling window saved or closed, or the review grid closed: Label/Review buttons follow the labels."""
+        try:
+            self.refresh()
+        except RuntimeError:  # this panel was deleted (rebuilt workspace) while the window stayed open
+            pass
 
     def _openable_items(self) -> tuple[list[tuple[str, int]], list[str]]:
         """The (video, frame) items whose video opens, and a 'Skipped <video>: <reason>' line for each that does not."""
