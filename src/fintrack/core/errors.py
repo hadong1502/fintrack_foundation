@@ -11,10 +11,6 @@ class ProjectError(FintrackError):
     """A project folder cannot be created, opened or saved."""
 
 
-class ProjectLockedError(ProjectError):
-    """The project is open in another fintrack instance (a live process holds its lock file)."""
-
-
 class VideoError(FintrackError):
     """A video file cannot be opened or read."""
 
