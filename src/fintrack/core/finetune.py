@@ -44,6 +44,8 @@ class FineTuneSettings:
     test_fraction: float = 0.10
     min_test_frames: int = 5
     full_set_dir: str | None = None  # None -> the base model's source project
+    # repeat each training new label so new labels make up about a third of each epoch (replay / full only)
+    weight_new_labels: bool = False
 
 
 @dataclass(frozen=True)
@@ -60,9 +62,19 @@ _WRITE_END, _TRAIN_END = 0.05, 0.90  # progress shares: write data | DeepLabCut 
 _LOSS_EVERY = 25  # steps per reported loss (mean of those steps)
 
 
+def repeat_factor(n_train_new: int, n_extra: int, training_data: str, weight_new_labels: bool) -> int:
+    """How often each training new label is used per epoch: max(1, round(n_extra / (2 * n_train_new))) when weighting
+    is on with replay or full training data (new labels then make up about a third of each epoch), else 1."""
+    if not weight_new_labels or training_data not in ("replay", "full") or n_train_new <= 0:
+        return 1
+    return max(1, round(n_extra / (2 * n_train_new)))
+
+
 def _training_text(plan: FineTunePlan, training_data: str) -> str:
     n_videos = len({vid for vid, _ in plan.train})
     text = f"{plan.n_train_new} new labels ({n_videos} video{'' if n_videos == 1 else 's'})"
+    if plan.repeat_new > 1:
+        text += f" x{plan.repeat_new}"
     if training_data == "replay":
         return f"{text} + replay set ({plan.n_extra} frames)"
     if training_data == "full":
@@ -131,6 +143,7 @@ def fine_tune(
         sweep_temp_roots,
         write_full_set,
         write_new_labels,
+        write_repeats,
         write_replay,
     )
     from fintrack.core.models import _rmtree, write_model_package
@@ -174,6 +187,10 @@ def fine_tune(
             folder = settings.full_set_dir if settings.full_set_dir is not None else default_full_set_dir(library)
             shuffle = int((base or parent).settings.get("shuffle", 1))
             write_full_set(full_set_frames(folder, shuffle), labeled, check_cancel)
+        if plan.repeat_new > 1:  # "Give new labels more weight": copies of the training new labels, never held-out ones
+            if set(plan.train) & set(plan.heldout):
+                raise RuntimeError("a held-out frame is in the training set")
+            write_repeats(labeled, {mapping[key] for key in plan.train}, plan.repeat_new, check_cancel)
         report(_WRITE_END - 0.01, "Writing the DeepLabCut project")
         folders = sorted(p.name for p in labeled.iterdir() if p.is_dir())
         config = finetune_dlc.build_dlc_project(root, folders)
@@ -254,6 +271,7 @@ def fine_tune(
             "preset": settings.preset, "epochs": plan.epochs, "learning_rate": LEARNING_RATE,
             "batch_size": batch_size, "training_data": settings.training_data, "n_train_new": plan.n_train_new,
             "n_extra": plan.n_extra, "n_test": plan.n_test,
+            "weight_new_labels": settings.weight_new_labels, "repeat_new": plan.repeat_new,
             "heldout": [f"{vid}:{frame}" for vid, frame in plan.heldout], "split_seed": SPLIT_SEED,
             "device": resolved, "train_seconds": train_seconds, "parent_heldout_error_px": finite(parent_error),
             "evaluation_error": evaluation_error,
@@ -324,10 +342,12 @@ class FineTunePlan:
     epochs: int
     heldout: tuple[tuple[str, int], ...]  # (video_id, frame), sorted
     train: tuple[tuple[str, int], ...]  # sorted
+    repeat_new: int = 1  # times each training new label is used per epoch ("Give new labels more weight")
 
     @property
     def n_train(self) -> int:
-        return self.n_train_new + self.n_extra
+        """Training images per epoch, repeats included."""
+        return self.n_train_new * self.repeat_new + self.n_extra
 
     def estimate_seconds(self, device: str) -> float:
         per_image = SECONDS_PER_IMAGE["cpu" if device == "cpu" else "cuda"]
@@ -406,6 +426,7 @@ def plan_fine_tune(
             raise ModelError(f"Full base training set unavailable: {reason}")
         n_extra = full_set_count(path, shuffle)
     train, test = lineage_split(keys, parent, project, settings.test_fraction, settings.min_test_frames)
+    repeat = repeat_factor(len(train), n_extra, settings.training_data, settings.weight_new_labels)
     return FineTunePlan(
         n_approved=len(keys),
         n_test=len(test),
@@ -414,6 +435,7 @@ def plan_fine_tune(
         epochs=PRESET_EPOCHS[settings.training_data][settings.preset],
         heldout=tuple(test),
         train=tuple(train),
+        repeat_new=repeat,
     )
 
 

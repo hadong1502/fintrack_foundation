@@ -10,7 +10,7 @@ from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QVBoxLayout,
+    QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QVBoxLayout,
     QWidget,
 )
 
@@ -31,6 +31,11 @@ _DATA = (
     ("New labels only", "none"),
 )
 _PRESETS = (("Quick", "quick"), ("Standard", "standard"), ("Thorough", "thorough"))
+WEIGHT_TIP = "Repeats each new label so new labels make up about a third of each epoch; each repeat is randomly transformed."
+WEIGHT_OFF_TIP = (
+    "Not available with \"New labels only\": new labels are all the training data, there is nothing to weigh them "
+    "against."
+)
 
 
 def format_estimate(seconds: float) -> str:
@@ -68,6 +73,8 @@ class FineTunePanel(QWidget):
         self.data_combo = QComboBox(self)
         self.preset_combo = QComboBox(self)
         self.name_edit = QLineEdit(self)
+        self.weight_checkbox = QCheckBox("Give new labels more weight", self)
+        self.weight_checkbox.setToolTip(WEIGHT_TIP)
         self.summary_label = QLabel("", self)
         self.summary_label.setWordWrap(True)
         self.start_button = QPushButton("Start fine-tune", self)
@@ -105,6 +112,7 @@ class FineTunePanel(QWidget):
         form.addRow("Parent model", self.parent_combo)
         form.addRow("Training data", self.data_combo)
         form.addRow("Preset", self.preset_combo)
+        form.addRow("", self.weight_checkbox)
         form.addRow("New model name", self.name_edit)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Fine-tune a model on the approved labels", self))
@@ -125,6 +133,7 @@ class FineTunePanel(QWidget):
         self.parent_combo.currentIndexChanged.connect(self._on_parent_changed)
         self.data_combo.currentIndexChanged.connect(self.refresh)
         self.preset_combo.currentIndexChanged.connect(self.refresh)
+        self.weight_checkbox.toggled.connect(self.refresh)
         self.name_edit.textChanged.connect(self.refresh)
         self.start_button.clicked.connect(self.start)
         self.cancel_button.clicked.connect(self.runner.cancel)
@@ -216,13 +225,21 @@ class FineTunePanel(QWidget):
             name=self.name_edit.text().strip(), preset=self.preset_combo.currentData(),
             training_data=self.data_combo.currentData(),
             full_set_dir=load_settings().full_set_dir or None,
+            weight_new_labels=self.weight_checkbox.isEnabled() and self.weight_checkbox.isChecked(),
         )
+
+    def _update_weight_checkbox(self) -> None:
+        """Weighting needs other training data to weigh the new labels against: off for "New labels only"."""
+        available = self.data_combo.currentData() != "none"
+        self.weight_checkbox.setEnabled(available)
+        self.weight_checkbox.setToolTip(WEIGHT_TIP if available else WEIGHT_OFF_TIP)
 
     def refresh(self, *_args) -> None:
         """Re-plan from the current choices; sets the summary and whether Start is possible."""
         if self._active:
             return
         self._plan = None
+        self._update_weight_checkbox()
         parent_name = self.parent_combo.currentText()
         try:
             if not parent_name:
@@ -234,8 +251,10 @@ class FineTunePanel(QWidget):
             return
         self._plan = plan
         estimate = format_estimate(plan.estimate_seconds(self._resolved_device().device))
+        weight = f" · new labels x{plan.repeat_new}" if plan.repeat_new > 1 else ""
         text = (f"{plan.n_approved} approved labels: {plan.n_train_new} for training, {plan.n_test} held out · "
-                f"{plan.n_extra} extra frames · {plan.epochs} epoch{'' if plan.epochs == 1 else 's'} · {estimate} on {self._device_text()}")
+                f"{plan.n_extra} extra frames{weight} · {plan.epochs} epoch{'' if plan.epochs == 1 else 's'} · "
+                f"{estimate} on {self._device_text()}")
         if self._full_reason:
             text += f" (full base training set unavailable: {self._full_reason})"
         self.summary_label.setText(text)

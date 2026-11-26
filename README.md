@@ -101,6 +101,19 @@ warnings (a red border marks a frame worth a second look). Select tiles, then de
 - Decisions are saved with **Save** (Ctrl+S) or when you close the window. Only approved frames are used for
   fine-tuning.
 
+## Fine-tune
+
+The fine-tune panel trains a new model from a parent model on the approved labels; 10% of them (at least 5) are held
+out to score the new model against its parent. Training data is the new labels plus the base model's replay set
+(recommended), plus the full base training set, or the new labels only.
+
+**Give new labels more weight**: with a few new labels next to hundreds of replay (or full-set) frames, the new labels
+are a small share of each epoch and change the model only a little. Tick this box to repeat each new label so that new
+labels make up about a third of each epoch (each repeat is randomly transformed, like every training image). The
+summary shows the repeat factor (e.g. "new labels x22") and the longer time estimate. Held-out frames are never
+repeated. Not available with "New labels only". The new model's record notes the setting (`weight_new_labels`,
+`repeat_new`).
+
 ## Tests
 
 From the repo root, inside the `fintrack` environment (pytest imports the package from `src/`, no install needed):

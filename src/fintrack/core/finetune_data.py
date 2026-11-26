@@ -23,7 +23,7 @@ import yaml
 
 from fintrack.core.errors import ModelError
 from fintrack.core.keypoints import KEYPOINTS
-from fintrack.core.labels import COLLECTED_DATA, image_name, write_collected_data
+from fintrack.core.labels import COLLECTED_DATA, image_name, read_collected_data, write_collected_data
 
 if TYPE_CHECKING:
     from fintrack.core.models import ModelLibrary
@@ -282,6 +282,42 @@ def write_new_labels(
             mapping[(entry.video_id, frame)] = (name, image)
         write_collected_data(target / _LABELS_FILE, poses)
     return mapping
+
+
+def _link_or_copy(src: Path, dst: Path) -> None:
+    """A hard link (no extra disk space) when the file system allows it, else a copy."""
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+
+
+def write_repeats(
+    labeled_data: Path, keys, repeat: int, cancel_check: Callable[[], None] | None = None
+) -> list[str]:
+    """Repeat labeled frames in training: each (folder, image) of `keys`, already under <labeled_data>/<folder> with
+    its label, is also written to <folder>_r1 ... <folder>_r<repeat - 1> (image + CollectedData). DeepLabCut then uses
+    it `repeat` times per epoch, each copy loaded and randomly augmented on its own. The new folder names."""
+    labeled_data = Path(labeled_data)
+    by_folder: dict[str, list[str]] = {}
+    for folder, image in sorted(keys):
+        by_folder.setdefault(str(folder), []).append(str(image))
+    made: list[str] = []
+    for folder, images in by_folder.items():
+        poses = read_collected_data(labeled_data / folder / _LABELS_FILE)
+        missing = [image for image in images if image not in poses]
+        if missing:
+            raise ValueError(f"{folder} has no label for {missing[0]}")
+        for r in range(1, repeat):
+            target = labeled_data / f"{folder}_r{r}"
+            target.mkdir(parents=True, exist_ok=False)
+            for image in images:
+                if cancel_check is not None:
+                    cancel_check()
+                _link_or_copy(labeled_data / folder / image, target / image)
+            write_collected_data(target / _LABELS_FILE, {image: poses[image] for image in images})
+            made.append(target.name)
+    return made
 
 
 def _checked_copy(cancel_check: Callable[[], None] | None):
