@@ -8,6 +8,8 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSplitter, QVBoxLayout, QWidget
 
+from fintrack.ui.kinematics.files_panel import PoseFilesPanel
+
 if TYPE_CHECKING:
     from fintrack.core import Project
 
@@ -18,7 +20,7 @@ class KinematicsTab(QWidget):
     def __init__(self, project: Project, parent: QWidget | None = None):
         super().__init__(parent)
         self.project = project
-        self.files_panel = QWidget()
+        self.files_panel = PoseFilesPanel(project)
         self.sketch = QWidget()
         self.table = QWidget()
         self.plot = pg.PlotWidget()

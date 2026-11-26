@@ -4,16 +4,14 @@ from __future__ import annotations
 
 from fintrack.core.kinematics.stubs import (
     check_variable_set,
-    discover_pose_files,
     evaluate,
     example_pose,
     export_kinematics,
     library,
     load_variable_set,
-    pose_file_fps,
-    read_pose_file,
     save_variable_set,
 )
+from fintrack.core.kinematics.pose_files import discover_pose_files, pose_file_fps, read_pose_file
 from fintrack.core.kinematics.types import (
     KEYPOINT_NAMES,
     REFERENCE_FRAME_NAMES,
