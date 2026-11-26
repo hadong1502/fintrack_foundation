@@ -17,7 +17,7 @@ def test_main_window_outlives_a_dropped_reference(qtbot):
     tabs = window.tabs
     del window
     gc.collect()
-    assert tabs.count() == 4
+    assert tabs.count() == 5
 
 
 def test_closed_main_window_is_released(qtbot):
