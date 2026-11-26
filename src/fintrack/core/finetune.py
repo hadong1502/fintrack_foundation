@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import random
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
+import numpy as np
+
+from fintrack.core.errors import ModelError
 from fintrack.core.types import ModelInfo
 
 if TYPE_CHECKING:
     from fintrack.core.models import ModelLibrary
     from fintrack.core.project import Project
-    from fintrack.core.types import CancelToken, ProgressCallback
+    from fintrack.core.types import CancelToken, Pose, ProgressCallback
+
+K = TypeVar("K", bound=Hashable)
 
 
 PRESET_EPOCHS = {
@@ -67,22 +73,76 @@ class FineTunePlan:
 
     @property
     def n_train(self) -> int:
-        raise NotImplementedError("implemented by ticket #13")
+        return self.n_train_new + self.n_extra
 
     def estimate_seconds(self, device: str) -> float:
-        raise NotImplementedError("implemented by ticket #13")
+        per_image = SECONDS_PER_IMAGE["cpu" if device == "cpu" else "cuda"]
+        return FIXED_OVERHEAD_S + self.epochs * self.n_train * per_image
 
 
 def heldout_split(keys, test_fraction: float, min_test_frames: int, seed: int = SPLIT_SEED) -> tuple[list, list]:
-    """(train, test)."""
-    raise NotImplementedError("implemented by ticket #13")
+    """(train, test): max(min_test_frames, round(test_fraction * N)) keys held out, sampled from the sorted keys."""
+    ordered = sorted(keys)
+    n = len(ordered)
+    if n < min_test_frames + 1:
+        raise ValueError(f"need at least {min_test_frames + 1} frames to hold out {min_test_frames}; got {n}")
+    n_test = min(max(min_test_frames, round(test_fraction * n)), n - 1)
+    test = set(random.Random(seed).sample(ordered, n_test))
+    return [k for k in ordered if k not in test], [k for k in ordered if k in test]
 
 
 def plan_fine_tune(
     project: Project, parent: ModelInfo, library: ModelLibrary, settings: FineTuneSettings
 ) -> FineTunePlan:
-    raise NotImplementedError("implemented by ticket #13")
+    from fintrack.core.finetune_data import default_full_set_dir, full_set_frames, full_set_status
+    from fintrack.core.labels import read_collected_data
+    from fintrack.core.models import _check_name
+
+    if settings.preset not in ("quick", "standard", "thorough"):
+        raise ValueError(f"unknown preset {settings.preset!r}")
+    if settings.training_data not in PRESET_EPOCHS:
+        raise ValueError(f"unknown training data {settings.training_data!r}")
+    name = _check_name(settings.name)
+    models = library.list()
+    if any(m.name == name for m in models):
+        raise ModelError(f"A model named {name!r} already exists; choose another name.")
+    keys = sorted((vid, f) for vid, frames in project.approved_labels().items() for f in frames)
+    need = settings.min_test_frames + 1
+    if len(keys) < need:
+        raise ModelError(f"Fine-tuning needs at least {need} approved labels; this project has {len(keys)}.")
+    base = next((m for m in models if m.is_base), None)
+    n_extra = 0
+    if settings.training_data == "replay":
+        replay = library.replay_set(base.name) if base is not None else None
+        if replay is None:
+            raise ModelError("The base model has no replay set; choose another kind of training data.")
+        for h5 in sorted((replay / "labeled-data").glob("*/CollectedData_fintrack.h5")):
+            n_extra += len(read_collected_data(h5))
+    elif settings.training_data == "full":
+        folder = settings.full_set_dir if settings.full_set_dir is not None else default_full_set_dir(library)
+        path, reason = full_set_status(folder)
+        if path is None:
+            raise ModelError(f"Full base training set unavailable: {reason}")
+        shuffle = int((base or parent).settings.get("shuffle", 1))
+        n_extra = len(full_set_frames(path, shuffle))
+    train, test = heldout_split(keys, settings.test_fraction, settings.min_test_frames)
+    return FineTunePlan(
+        n_approved=len(keys),
+        n_test=len(test),
+        n_train_new=len(train),
+        n_extra=n_extra,
+        epochs=PRESET_EPOCHS[settings.training_data][settings.preset],
+        heldout=tuple(test),
+        train=tuple(train),
+    )
 
 
-def mean_pixel_error(truth: Mapping, predicted: Mapping) -> float:
-    raise NotImplementedError("implemented by ticket #13")
+def mean_pixel_error(truth: Mapping[K, Pose], predicted: Mapping[K, Pose]) -> float:
+    """Pooled mean Euclidean distance (px) over keypoints finite in both poses; NaN when none is comparable."""
+    total, count = 0.0, 0
+    for key in truth.keys() & predicted.keys():
+        a, b = np.asarray(truth[key].xy, float), np.asarray(predicted[key].xy, float)
+        ok = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
+        total += float(np.linalg.norm(a[ok] - b[ok], axis=1).sum())
+        count += int(ok.sum())
+    return total / count if count else float("nan")
