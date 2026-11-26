@@ -17,6 +17,7 @@ from fintrack.core import DeviceInfo, ModelLibrary
 from fintrack.core.errors import JobBusyError, ModelError
 from fintrack.core.device import select_device
 from fintrack.core.finetune import _TRAIN_END, _WRITE_END, FineTuneSettings, free_model_name, plan_fine_tune, run_fine_tune
+from fintrack.core.settings import load_settings
 from fintrack.core.finetune_data import default_full_set_dir, full_set_status
 from fintrack.core.jobs import JobRunner, JobStatus
 
@@ -186,9 +187,13 @@ class FineTunePanel(QWidget):
             self.name_edit.blockSignals(False)
         self.refresh()
 
+    def _full_set_dir(self):
+        saved = load_settings().full_set_dir
+        return saved if saved else default_full_set_dir(self.library)
+
     def _set_full_availability(self) -> None:
         try:
-            _path, reason = full_set_status(default_full_set_dir(self.library))
+            _path, reason = full_set_status(self._full_set_dir())
         except ModelError as exc:
             reason = str(exc)
         item = self.data_combo.model().item(self.data_combo.findData("full"))
@@ -209,6 +214,7 @@ class FineTunePanel(QWidget):
         return FineTuneSettings(
             name=self.name_edit.text().strip(), preset=self.preset_combo.currentData(),
             training_data=self.data_combo.currentData(),
+            full_set_dir=load_settings().full_set_dir or None,
         )
 
     def refresh(self, *_args) -> None:

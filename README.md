@@ -11,15 +11,68 @@ Status: in development.
 
 ## Install
 
-fintrack runs in its own conda environment `fintrack`, separate from other DeepLabCut environments:
+fintrack runs in its own conda environment called `fintrack`, separate from your other DeepLabCut environments.
+Open an Anaconda Prompt and run these steps once (Windows):
+
+1. Go to the fintrack folder, then create the environment:
+
+   ```
+   conda env create -f environment.yml
+   conda activate fintrack
+   ```
+
+2. Install fintrack into that environment:
+
+   ```
+   pip install -e .
+   ```
+
+Notes:
+
+- **Do not upgrade DeepLabCut.** The environment pins DeepLabCut `3.0.0rc3`; fine-tuning relies on that version's
+  internals. With another version, fine-tuning stops with the message "Fine-tuning needs DeepLabCut 3.0.0rc3".
+- For the GPU you need an up-to-date NVIDIA driver. Without a GPU, fintrack runs on the CPU (slower).
+
+## First start
 
 ```
-conda env create -f environment.yml
 conda activate fintrack
+fintrack
 ```
 
-Install the package into that environment once (`pip install -e .`), then start the app with `fintrack` or
-`python -m fintrack`.
+(`python -m fintrack` does the same.) A start dialog asks you to create a new project or open an existing one. The
+status bar at the bottom shows which device (GPU or CPU) fintrack is using.
+
+## Import the base model package
+
+fintrack needs the base model (the `zf_foundation_s4` package) once:
+
+1. Open the **Models** tab.
+2. Click **Import** and choose the `zf_foundation_s4` folder (or its `.zip` file).
+3. The imported model becomes the default model.
+
+## Desktop shortcut
+
+Inside the `fintrack` environment, from the fintrack folder:
+
+```
+python scripts/create_shortcut.py
+```
+
+This puts `fintrack.lnk` on your Desktop; double-click it to start fintrack without a console window. Use
+`--dest <folder>` to put it somewhere else, and `--dry-run` to only print what would be done.
+
+## Settings
+
+The **Settings** tab is stored per user (`%LOCALAPPDATA%\fintrack\settings.json`). Press **Save** to keep changes;
+**Restore defaults** resets the fields (press **Save** afterwards to keep that).
+
+- **Device**: Automatic (GPU if available), GPU or CPU. Takes effect the next time fintrack starts. If the GPU is
+  not available, fintrack uses the CPU and says so in the status bar.
+- **Full base training set**: the folder of the DeepLabCut project that holds the full base training set, used by
+  fine-tuning with "full" training data. Leave it empty to use the base model's own project.
+- **Default filters**: tail-chain search, likelihood cut-off, speed limit and gap fill that new projects start
+  with. A project that already has its own filter settings keeps them.
 
 ## Tests
 
@@ -31,3 +84,15 @@ python -m pytest
 
 Qt tests run headless (`QT_QPA_PLATFORM=offscreen` is set by `tests/conftest.py`). Tests that need the base model
 package, a GPU, or a long run are marked `model`, `gpu` and `slow`; skip them with e.g. `-m "not slow"`.
+
+The end-to-end test runs a demo and a full annotation run on one real lab video with the base model (it needs the
+base package and a video). It is skipped when either is missing:
+
+```
+set FINTRACK_BASE_PACKAGE=C:\path\to\zf_foundation_s4
+set FINTRACK_E2E_VIDEO=C:\path\to\video.avi
+python -m pytest tests/test_end_to_end.py
+```
+
+`FINTRACK_E2E_VIDEO` is optional (a default lab video is used when it exists). The video is only read; outputs go to
+a temporary folder. Settings are kept in a temporary file during tests, never in your real settings.

@@ -34,7 +34,7 @@ def _services():
     except Exception as err:
         problems.append(f"Model library unavailable: {err}")
     try:
-        device = core.select_device()
+        device = core.select_device(core.load_settings().device_preference())
     except Exception as err:
         problems.append(f"Device check failed: {err}")
     return library, device, problems
