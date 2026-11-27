@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,10 @@ from fintrack.ui.kinematics.variable_table import VariableTable
 
 if TYPE_CHECKING:
     from fintrack.core import Project
+
+
+def _not_implemented_chooser(suggested: str) -> str | None:
+    raise NotImplementedError("choose_export_folder is implemented by ticket #24 of spec #16")
 
 
 class KinematicsTab(QWidget):
@@ -31,6 +36,8 @@ class KinematicsTab(QWidget):
         self.preview_message = QLabel()
         self.preview_message.setWordWrap(True)
         self.export_button = QPushButton("Export")
+        self.export_message = QLabel()
+        self.choose_export_folder: Callable[[str], str | None] = _not_implemented_chooser
 
         top = QSplitter(Qt.Horizontal)
         top.addWidget(self.files_panel)
@@ -60,6 +67,9 @@ class KinematicsTab(QWidget):
         self.table.selectionChanged.connect(self._show_preview)
         self.preview.evaluated.connect(self._on_evaluated)
         self._request_preview()
+
+    def export(self) -> list[Path]:
+        raise NotImplementedError("KinematicsTab.export is implemented by ticket #24 of spec #16")
 
     def _request_preview(self, *_args) -> None:
         self.preview.request(self.table.variable_set(), self.files_panel.entries())
