@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 from fintrack.core.kinematics.types import (
     Evaluation,
-    LibraryEntry,
     PoseFileEntry,
     VariableSet,
 )
