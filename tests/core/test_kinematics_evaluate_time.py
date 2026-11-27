@@ -38,6 +38,7 @@ def test_smooth_matches_centred_rolling_mean(row, n):
     vals[[3, 10, 11]] = np.nan
     ev = evaluate(vs(X, row), ramp_track(vals), 100.0)
     expected = pd.Series(60.0 + vals).rolling(n, center=True, min_periods=1).mean().to_numpy()
+    expected[np.isnan(vals)] = np.nan  # review decision (option A): a frame with missing input stays empty
     np.testing.assert_allclose(ev.traces["s"], expected, rtol=0, atol=1e-12, equal_nan=True)
 
 
@@ -45,7 +46,7 @@ def test_smooth_leaves_windows_without_data_missing():
     vals = np.arange(10.0)
     vals[2:7] = np.nan
     s = evaluate(vs(X, "s = smooth(x, 3)"), ramp_track(vals), 100.0).traces["s"]
-    assert np.isnan(s[3:6]).all() and np.isfinite(s[[2, 6]]).all()
+    assert np.isnan(s[2:7]).all() and np.isfinite(s[[1, 7]]).all()  # option A: missing input frames stay empty
 
 
 def test_angles_crossing_180_are_unwrapped_by_smooth_vel_and_unwrap():

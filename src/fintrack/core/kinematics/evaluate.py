@@ -143,26 +143,42 @@ _FUNCTIONS: dict[str, Callable] = {
 _TIME_FUNCTIONS = frozenset({"smooth", "vel", "unwrap", "tmax", "tmin", "tmean", "tabsmax", "tvalue"})
 
 
-def _unwrap(a: np.ndarray) -> np.ndarray:
-    """Unwrap degrees over the finite values in order; missing frames stay missing."""
+def _unwrap(a: np.ndarray, period: float = 360.0) -> np.ndarray:
+    """Unwrap an angle trace (degrees, or radians with period 2*pi) over the finite values in order; missing frames
+    stay missing."""
     out = np.array(a, dtype=float)
     ok = np.isfinite(out)
     if ok.sum() > 1:
-        out[ok] = np.unwrap(out[ok], period=360.0)
+        out[ok] = np.unwrap(out[ok], period=period)
     return out
 
 
-def _wrap(a: np.ndarray) -> np.ndarray:
-    """Wrap degrees into (-180, 180]."""
-    w = np.mod(a, 360.0)
-    return np.where(w > 180.0, w - 360.0, w)
+def _wrap(a: np.ndarray, period: float = 360.0) -> np.ndarray:
+    """Wrap an angle into (-period/2, period/2]: (-180, 180] degrees, or (-pi, pi] radians."""
+    half = period / 2.0
+    w = np.mod(a, period)
+    return np.where(w > half, w - period, w)
+
+
+def _gradient(x: np.ndarray, frames: np.ndarray) -> np.ndarray:
+    """d x / d frame over the frames that have a value; a missing frame stays missing and its neighbours use the
+    nearest frames with data (np.gradient with the real frame spacing)."""
+    out = np.full(x.shape, np.nan)
+    ok = np.isfinite(x)
+    if ok.sum() >= 2:
+        out[ok] = np.gradient(x[ok], frames[ok])
+    return out
 
 
 def _rolling_mean(a: np.ndarray, n: int) -> np.ndarray:
-    """Centred rolling mean over n frames ignoring missing values; a window with no data stays missing."""
+    """Centred rolling mean over n frames that skips missing neighbours. A frame whose own value is missing stays
+    missing (never filled from its neighbours); edge frames use their partial window."""
     if a.shape[0] == 0:
         return a.copy()
-    return pd.DataFrame(a.reshape(a.shape[0], -1)).rolling(n, center=True, min_periods=1).mean().to_numpy().reshape(a.shape)
+    out = pd.DataFrame(a.reshape(a.shape[0], -1)).rolling(n, center=True, min_periods=1).mean().to_numpy()
+    out = out.reshape(a.shape)
+    out[np.isnan(a)] = np.nan
+    return out
 
 
 class _Evaluator:
@@ -178,6 +194,7 @@ class _Evaluator:
         )
         self.node_types: dict = {}  # checked (type, unit) of every node of the row being walked
         self.vals: dict | None = None  # id(node) -> value for the column being walked; None = not recording
+        self.unwrapped: set[str] = set()  # columns whose row is an unwrap(...) result
 
     def keypoint(self, name: str) -> np.ndarray:
         return self.xy[:, _KEYPOINT_INDEX[name]]
@@ -257,6 +274,28 @@ class _Evaluator:
     def is_angle(self, node: Node) -> bool:
         return self.node_types[node][0] is ValueType.ANGLE
 
+    def angle_period(self, node: Node) -> float | None:
+        """360 for an angle in degrees, 2*pi for one in radians (rad(...) of an angle), None for anything else."""
+        vt, unit = self.node_types[node]
+        if vt is ValueType.ANGLE:
+            return 360.0
+        if vt is ValueType.NUMBER and unit == "rad":
+            return 2.0 * math.pi
+        return None
+
+    def is_unwrapped(self, node: Node) -> bool:
+        """Whether the value is an unwrap(...) result (directly, through rad/smooth/negation, or a row defined so)."""
+        if isinstance(node, Call):
+            if node.func == "unwrap":
+                return True
+            return node.func in ("rad", "smooth") and self.is_unwrapped(node.args[0])
+        if isinstance(node, Neg):
+            return self.is_unwrapped(node.operand)
+        if isinstance(node, Ref) and node.name not in _KEYPOINT_INDEX and node.name != "p_t":
+            col = node.name if node.index is None else f"{node.name}_{self.index(node.index)}"
+            return col in self.unwrapped
+        return False
+
     def series(self, v) -> np.ndarray:
         return np.broadcast_to(np.asarray(v, dtype=float), (self.T,))
 
@@ -270,18 +309,22 @@ class _Evaluator:
             if _is_point(x):
                 return _rolling_mean(x, n)
             x = self.series(x)
-            if self.is_angle(args[0]):
-                return _wrap(_rolling_mean(_unwrap(x), n))
-            return _rolling_mean(x, n)
+            period = self.angle_period(args[0])
+            if period is None:
+                return _rolling_mean(x, n)
+            if self.is_unwrapped(args[0]):  # smooth(unwrap(a)) stays unwrapped
+                return _rolling_mean(_unwrap(x, period), n)
+            return _wrap(_rolling_mean(_unwrap(x, period), n), period)
         if f == "unwrap":
             return _unwrap(self.series(x))
         if f == "vel":
             x = self.series(x)
-            if self.is_angle(args[0]):
-                x = _unwrap(x)
+            period = self.angle_period(args[0])
+            if period is not None:
+                x = _unwrap(x, period)
             if self.T < 2:
                 return np.full(self.T, np.nan)
-            return np.gradient(x, self.frames.astype(float)) * self.fps
+            return _gradient(x, self.frames.astype(float)) * self.fps
         return self.summary(f, self.series(x), args)
 
     def summary(self, f: str, x: np.ndarray, args) -> float:
@@ -428,6 +471,8 @@ def evaluate(
                 col = name if m is None else f"{name}_{m}"
                 ev.vals = {} if geo is not None else None
                 store[col] = ev.walk(row.parsed.expr)
+                if ev.is_unwrapped(row.parsed.expr):
+                    ev.unwrapped.add(col)
                 if geo is not None:
                     geo_store[col] = geo.column(row.parsed, col, ev.vals)
         ev.vals = None

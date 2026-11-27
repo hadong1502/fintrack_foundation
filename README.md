@@ -189,8 +189,8 @@ Functions (u, v vectors; p, q, a points; x a number):
 | `unit(v)` | v scaled to length 1 |
 | `abs(x)` | absolute value |
 | `rad(x)` | degrees to radians (deg/s to rad/s) |
-| `smooth(x, n)` | centred rolling mean over n frames (default 5), skipping empty frames |
-| `vel(x)` | rate of change per second, using the file's frame rate (deg/s or px/s) |
+| `smooth(x, n)` | centred rolling mean over n frames (default 5); empty neighbours are skipped and an empty frame stays empty |
+| `vel(x)` | rate of change per second, using the file's frame rate (deg/s or px/s); an empty frame stays empty |
 | `unwrap(x)` | an angle trace without the jumps at ±180° |
 | `sum(f[a..b])` | per-frame sum of family members a to b (or `sum(x, y, …)` of numbers) |
 | `mean(f[a..b])` | per-frame mean of family members a to b (or `mean(x, y, …)`) |
@@ -200,7 +200,8 @@ Functions (u, v vectors; p, q, a points; x a number):
 | `tabsmax(x)` | summary: the value farthest from zero in the window, sign kept |
 | `tvalue(x, frame)` | summary: the value at that frame number (empty if outside the window) |
 
-`+ - * /` work as usual. `smooth` and `vel` unwrap angles first, and the plot shows angles unwrapped. A frame where a
+`+ - * /` work as usual. `smooth` and `vel` unwrap angles first (in degrees, or in radians after `rad`), and the plot
+shows angles unwrapped; `smooth(unwrap(a))` stays unwrapped. A frame where a
 needed keypoint is missing gives an **empty** value (never 0) for every variable that uses it; summaries skip empty
 frames.
 
