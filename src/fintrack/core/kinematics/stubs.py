@@ -24,7 +24,12 @@ def _stub(name: str, ticket: int):
 
 
 def evaluate(
-    variable_set: VariableSet, track: PoseTrack, fps: float, window: tuple[int, int] | None = None
+    variable_set: VariableSet,
+    track: PoseTrack,
+    fps: float,
+    window: tuple[int, int] | None = None,
+    *,
+    geometry_frames: Sequence[int] | None = None,
 ) -> Evaluation:
     _stub("evaluate", 21)
 
