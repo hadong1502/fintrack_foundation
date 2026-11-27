@@ -203,7 +203,8 @@ Functions (u, v vectors; p, q, a points; x a number):
 `+ - * /` work as usual. `smooth` and `vel` unwrap angles first (in degrees, or in radians after `rad`), and the plot
 shows angles unwrapped; `smooth(unwrap(a))` stays unwrapped. A frame where a
 needed keypoint is missing gives an **empty** value (never 0) for every variable that uses it; summaries skip empty
-frames.
+frames. Under the plot, the tab says how many frames of each ticked file have missing keypoints (values that use them
+are empty there, not interpolated), and each export's `.json` records that count as `frames_with_missing_keypoints`.
 
 ### Sign convention
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from fintrack import __version__
-from fintrack.core.kinematics.compiler import check_variable_set
+from fintrack.core.kinematics.compiler import check_variable_set, give_plain_permissions
 from fintrack.core.kinematics.types import Evaluation, KinematicsError, PoseFileEntry, VariableSet
 
 SIGN_CONVENTION = (
@@ -21,14 +21,20 @@ SIGN_CONVENTION = (
 
 
 def _stems(items) -> list[str]:
-    seen: dict[str, int] = {}
+    """One output stem per item, unique ignoring case (Windows file names), generated suffixes included: pose files
+    a, a, a_2 give a, a_2, a_2_2."""
+    used: set[str] = set()
     out = []
     for entry, _ in items:
         stem = Path(entry.path).stem
         if stem.endswith("_fintrack") and len(stem) > len("_fintrack"):
             stem = stem[: -len("_fintrack")]
-        seen[stem] = seen.get(stem, 0) + 1
-        out.append(stem if seen[stem] == 1 else f"{stem}_{seen[stem]}")
+        candidate, k = stem, 1
+        while candidate.lower() in used:
+            k += 1
+            candidate = f"{stem}_{k}"
+        used.add(candidate.lower())
+        out.append(candidate)
     return out
 
 
@@ -69,6 +75,7 @@ def _json_bytes(entry: PoseFileEntry, ev: Evaluation, variable_set: VariableSet,
         "reference_frame": ref,
         "units": units,
         "sign_convention": SIGN_CONVENTION,
+        "frames_with_missing_keypoints": int(ev.frames_with_missing_keypoints),
     }
     return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
@@ -134,6 +141,7 @@ def export_kinematics(
                 raise KinematicsError(f"Couldn't write {target.name}: a folder with that name is in the way.")
             fd, tmp = tempfile.mkstemp(dir=folder, prefix=target.name + ".", suffix=".tmp")
             temps.append(Path(tmp))
+            give_plain_permissions(fd)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
         for (target, _), tmp in zip(payloads, temps):
@@ -152,12 +160,16 @@ def export_kinematics(
                 os.unlink(target)
             except OSError:
                 pass
+        kept: list[tuple[Path, Path]] = []  # (target, backup) whose restore failed: the backup is the only copy
         for target, bak in reversed(backups):
             try:
                 os.replace(bak, target)
             except OSError:
-                pass
+                kept.append((target, bak))
+        keep = {bak for _, bak in kept}
         for tmp in temps:
+            if tmp in keep:
+                continue
             try:
                 os.unlink(tmp)
             except OSError:
@@ -167,6 +179,15 @@ def export_kinematics(
                 d.rmdir()
             except OSError:
                 pass
+        if kept and isinstance(err, Exception):  # backups are kept on any failure; Ctrl+C etc. still propagate
+            saved = "; ".join(f"the old {target.name} is saved as {bak.name}" for target, bak in kept)
+            if isinstance(err, KinematicsError):
+                reason = str(err)
+            elif isinstance(err, OSError):
+                reason = f"Couldn't write {current.name}: {err.strerror or err}."
+            else:
+                reason = f"Export stopped: {err}."
+            raise KinematicsError(f"{reason} Couldn't put back the old files: {saved}.") from err
         if isinstance(err, KinematicsError):
             raise
         if isinstance(err, OSError):

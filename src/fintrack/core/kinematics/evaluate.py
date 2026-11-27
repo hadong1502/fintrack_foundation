@@ -496,7 +496,10 @@ def evaluate(
                 traces[col] = np.broadcast_to(np.asarray(store[col], dtype=np.float64), (ev.T,)).copy()
             elif row.value_type is ValueType.SUMMARY:
                 summaries[col] = float(store[col])
-    return Evaluation(compiled.checks, traces, summaries, value_types, units, geometry, np.asarray(track.frames))
+    missing = int(np.isnan(ev.xy).any(axis=(1, 2)).sum()) if ev.xy.ndim == 3 else 0
+    return Evaluation(
+        compiled.checks, traces, summaries, value_types, units, geometry, np.asarray(track.frames), missing
+    )
 
 
 def example_pose() -> PoseTrack:

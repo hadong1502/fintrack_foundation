@@ -104,6 +104,7 @@ class Evaluation:
     units: dict[str, str]
     geometry: dict[str, tuple[GeometryItem, ...]]
     frames: np.ndarray
+    frames_with_missing_keypoints: int = 0  # frames where any keypoint's xy is missing (NaN)
 
 
 @dataclass(frozen=True)

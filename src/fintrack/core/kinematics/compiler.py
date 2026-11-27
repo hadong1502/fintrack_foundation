@@ -226,6 +226,16 @@ def check_variable_set(variable_set: VariableSet) -> list[RowCheck]:
     return compile_variable_set(variable_set).checks
 
 
+def give_plain_permissions(fd: int) -> None:
+    """Give a file made by tempfile.mkstemp (mode 0600) the mode a plain open() would create: 0666 minus the umask,
+    so exports and variable-set files can be shared with labmates. Windows has no such bits; nothing to do there."""
+    if not hasattr(os, "fchmod"):
+        return
+    mask = os.umask(0)
+    os.umask(mask)
+    os.fchmod(fd, 0o666 & ~mask)
+
+
 def save_variable_set(variable_set: VariableSet, path: str | os.PathLike) -> None:
     """Write the set as UTF-8 JSON, to a temporary name first and then moved into place."""
     target = Path(path)
@@ -236,6 +246,7 @@ def save_variable_set(variable_set: VariableSet, path: str | os.PathLike) -> Non
     }
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".tmp")
     try:
+        give_plain_permissions(fd)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
         os.replace(tmp, target)
