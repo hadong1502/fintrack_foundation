@@ -141,6 +141,7 @@ def export_kinematics(
             if target.exists():
                 fd, bak = tempfile.mkstemp(dir=folder, prefix=target.name + ".", suffix=".old.tmp")
                 os.close(fd)
+                temps.append(Path(bak))  # removed on failure if the move below never happens
                 os.replace(target, bak)
                 backups.append((target, Path(bak)))
             os.replace(tmp, target)
