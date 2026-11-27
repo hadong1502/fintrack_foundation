@@ -1,0 +1,36 @@
+"""Inner-loop tests for evaluate (ticket #21 task 1): edge cases the acceptance tests do not pin."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+from kinematics_eval_helpers import straight_fish, vs
+
+from fintrack.core.kinematics import ValueType, evaluate
+
+
+def test_vector_start_points_follow_the_rulings():
+    rows = (
+        "a = along(p_t6, -v_inv)",  # -v keeps v's start (p_sb); axis points up, p_t6 is 60 px below
+        "b = lateral(p_t6, at(perp(v_inv), p_t6 + v_ref))",  # at() starts at (100, 140), axis points right
+        "c = along(p_sb, p_t2 - p_t1)",  # p - q starts at q = p_t1; p_sb is 10 px above it
+    )
+    ev = evaluate(vs(*rows), straight_fish(), 100.0)
+    assert np.allclose(ev.traces["a"], -60.0)
+    assert np.allclose(ev.traces["b"], -20.0)
+    assert np.allclose(ev.traces["c"], -10.0)
+
+
+def test_constant_rows_are_numbers_and_mix_per_frame():
+    ev = evaluate(vs("k = 2 * 3", "t = len(v_ref) * k"), straight_fish(), 100.0)
+    assert ev.value_types["k"] is ValueType.NUMBER
+    assert np.array_equal(ev.traces["t"], np.full(5, 120.0))
+
+
+def test_short_tracks_do_not_warn_or_raise():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for T in (0, 1):
+            ev = evaluate(vs("a = angle(v_inv, p_t[3] - p_sb)", "m = mean(a, a)"), straight_fish(T), 100.0)
+            assert ev.traces["a"].shape == (T,)

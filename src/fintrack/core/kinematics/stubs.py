@@ -23,17 +23,6 @@ def _stub(name: str, ticket: int):
     raise NotImplementedError(f"{name} is implemented by ticket #{ticket} of spec #16")
 
 
-def evaluate(
-    variable_set: VariableSet,
-    track: PoseTrack,
-    fps: float,
-    window: tuple[int, int] | None = None,
-    *,
-    geometry_frames: Sequence[int] | None = None,
-) -> Evaluation:
-    _stub("evaluate", 21)
-
-
 def example_pose() -> PoseTrack:
     _stub("example_pose", 21)
 
