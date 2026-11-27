@@ -11,7 +11,6 @@ from fintrack.core.kinematics.types import (
     Evaluation,
     LibraryEntry,
     PoseFileEntry,
-    RowCheck,
     VariableSet,
 )
 
@@ -22,18 +21,6 @@ if TYPE_CHECKING:
 
 def _stub(name: str, ticket: int):
     raise NotImplementedError(f"{name} is implemented by ticket #{ticket} of spec #16")
-
-
-def check_variable_set(variable_set: VariableSet) -> list[RowCheck]:
-    _stub("check_variable_set", 20)
-
-
-def save_variable_set(variable_set: VariableSet, path: str | os.PathLike) -> None:
-    _stub("save_variable_set", 20)
-
-
-def load_variable_set(path: str | os.PathLike) -> VariableSet:
-    _stub("load_variable_set", 20)
 
 
 def evaluate(

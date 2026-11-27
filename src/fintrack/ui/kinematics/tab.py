@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSplitter, QVBoxLayout, QWidget
 
 from fintrack.ui.kinematics.files_panel import PoseFilesPanel
+from fintrack.ui.kinematics.variable_table import VariableTable
 
 if TYPE_CHECKING:
     from fintrack.core import Project
@@ -22,7 +23,7 @@ class KinematicsTab(QWidget):
         self.project = project
         self.files_panel = PoseFilesPanel(project)
         self.sketch = QWidget()
-        self.table = QWidget()
+        self.table = VariableTable(project)
         self.plot = pg.PlotWidget()
         self.export_button = QPushButton("Export")
 
