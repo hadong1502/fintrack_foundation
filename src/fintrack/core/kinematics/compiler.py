@@ -39,6 +39,8 @@ SCHEMA_VERSION = 1
 _PINNED_TYPES = (ValueType.POINT, ValueType.VECTOR, ValueType.VECTOR)
 _PINNED_WORDS = ("point", "vector", "vector")
 _MEMBER_RE = re.compile(r"^(.+)_(\d+)$")
+# Fixed columns of the export CSVs; a variable with one of these names would overwrite it.
+EXPORT_COLUMN_NAMES = ("frame", "time_ms", "in_window", "file", "source_pose_file")
 
 
 @dataclass(frozen=True)
@@ -127,11 +129,13 @@ def compile_variable_set(variable_set: VariableSet) -> CompiledSet:
     for i, p in parsed.items():
         n = p.name
         msg: str | None = None
-        reserved = n in KEYPOINT_SYMBOLS or n == "p_t" or n in FUNCTIONS
+        reserved = n in KEYPOINT_SYMBOLS or n == "p_t"  # a reference to the name still means the keypoint
         if n in KEYPOINT_SYMBOLS or n == "p_t":
             msg = f"'{n}' is a keypoint name."
         elif n in FUNCTIONS:
             msg = f"'{n}' is a function name."
+        elif n in EXPORT_COLUMN_NAMES:
+            msg = f"'{n}' is an export column name."
         elif n in first_row:
             msg = f"'{n}' is already defined in row {first_row[n] + 1}."
         elif p.family_range is None and (m := _MEMBER_RE.match(n)) is not None:
@@ -183,9 +187,13 @@ def compile_variable_set(variable_set: VariableSet) -> CompiledSet:
             checks[nodes[n]] = _fail(n, f"Uses '{bad[0]}', which has an error.", bad[1])
     err_names |= stuck
 
-    # Every row name is a candidate for "did you mean"; unusable names are never reached because their users
-    # stop earlier with "Uses ..., which has an error."
-    symbols: dict[str, Symbol] = {p.name: Symbol(ValueType.NUMBER, "") for p in parsed.values()}
+    # Every usable row name is a candidate for "did you mean"; unusable names are never reached because their users
+    # stop earlier with "Uses ..., which has an error.". Keypoint names get no placeholder: they mean the keypoint.
+    symbols: dict[str, Symbol] = {
+        p.name: Symbol(ValueType.NUMBER, "")
+        for p in parsed.values()
+        if p.name not in KEYPOINT_SYMBOLS and p.name != "p_t"
+    }
     rows: dict[str, CompiledRow] = {}
     order: list[str] = []
     for n in topo:

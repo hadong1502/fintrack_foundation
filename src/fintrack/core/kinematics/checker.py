@@ -248,6 +248,9 @@ class _Walker:
                     node.span,
                 )
             if k == -1:
+                v_inv = self.symbols.get("v_inv")
+                if v_inv is None or v_inv.value_type is not VECTOR or v_inv.members:
+                    raise FormulaError("p_t[-1] needs v_inv to be a vector.", node.span)
                 self.deps.add("v_inv")
             return (POINT, "px")
         sym = self.family_symbol(name, node.span)
