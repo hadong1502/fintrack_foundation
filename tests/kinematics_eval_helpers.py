@@ -46,3 +46,21 @@ def bent_fish(alpha_deg: float, at: int = 6, T: int = 5) -> PoseTrack:
 def vs(*rows: str) -> VariableSet:
     """The default definitions followed by one Definition per row."""
     return VariableSet(VariableSet.default().definitions + tuple(Definition(r) for r in rows))
+
+
+def ramp_track(values) -> PoseTrack:
+    """straight_fish(T=len(values)) with p_t6 y = 160 + values per frame (NaN allowed), so
+    x = along(p_t6, v_inv) equals 60 + values."""
+    values = np.asarray(values, dtype=float)
+    tr = straight_fish(T=len(values))
+    tr.xy[:, KEYPOINT_NAMES.index("p_t6"), 1] = 160.0 + values
+    return tr
+
+
+def rot_track(angles_deg) -> PoseTrack:
+    """straight_fish whose p_t6 = p_sb + 50 (sin a, cos a) per frame (image coordinates), so
+    a = angle(v_inv, p_t6 - p_sb) equals the given angles."""
+    a = np.radians(np.asarray(angles_deg, dtype=float))
+    tr = straight_fish(T=len(a))
+    tr.xy[:, KEYPOINT_NAMES.index("p_t6")] = np.array([100.0, 100.0]) + 50.0 * np.stack([np.sin(a), np.cos(a)], axis=1)
+    return tr
