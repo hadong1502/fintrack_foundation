@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QSplitter, QVBoxLayout, QWidget
 
+from fintrack.core.kinematics import KinematicsError, check_variable_set, evaluate, export_kinematics, read_pose_file
 from fintrack.ui.kinematics.files_panel import PoseFilesPanel
 from fintrack.ui.kinematics.preview import PreviewEvaluator
 from fintrack.ui.kinematics.trace_plot import TracePlot
@@ -18,8 +19,8 @@ if TYPE_CHECKING:
     from fintrack.core import Project
 
 
-def _not_implemented_chooser(suggested: str) -> str | None:
-    raise NotImplementedError("choose_export_folder is implemented by ticket #24 of spec #16")
+def _ask_export_folder(suggested: str) -> str | None:
+    return QFileDialog.getExistingDirectory(None, "Export kinematics to", suggested) or None
 
 
 class KinematicsTab(QWidget):
@@ -37,7 +38,7 @@ class KinematicsTab(QWidget):
         self.preview_message.setWordWrap(True)
         self.export_button = QPushButton("Export")
         self.export_message = QLabel()
-        self.choose_export_folder: Callable[[str], str | None] = _not_implemented_chooser
+        self.choose_export_folder: Callable[[str], str | None] = _ask_export_folder
 
         top = QSplitter(Qt.Horizontal)
         top.addWidget(self.files_panel)
@@ -66,10 +67,41 @@ class KinematicsTab(QWidget):
         self.files_panel.entriesChanged.connect(self._request_preview)
         self.table.selectionChanged.connect(self._show_preview)
         self.preview.evaluated.connect(self._on_evaluated)
+        self.export_button.clicked.connect(lambda *_: self.export())
         self._request_preview()
 
     def export(self) -> list[Path]:
-        raise NotImplementedError("KinematicsTab.export is implemented by ticket #24 of spec #16")
+        """Evaluate every ticked file afresh and write the export; [] when refused, cancelled or failed."""
+        variable_set = self.table.variable_set()
+        for k, row in enumerate(check_variable_set(variable_set), start=1):
+            if not row.ok:
+                self.export_message.setText(f"Can't export: row {k}: {row.message}")
+                return []
+        ticked = [e for e in self.files_panel.entries() if e.ticked]
+        if not ticked:
+            self.export_message.setText("Tick at least one pose file to export.")
+            return []
+        for entry in ticked:
+            if entry.fps is None:
+                self.export_message.setText(f"Can't export: {Path(entry.path).name} has no frame rate.")
+                return []
+        folder = self.choose_export_folder(str(Path(ticked[0].path).parent))
+        if not folder:
+            return []
+        items = []
+        try:
+            for entry in ticked:
+                try:
+                    track = read_pose_file(entry.path, entry.likelihood_cutoff)
+                except Exception as error:  # noqa: BLE001  # a garbage file can raise any library error
+                    raise KinematicsError(f"Can't export: couldn't read {Path(entry.path).name}: {error}") from error
+                items.append((entry, evaluate(variable_set, track, entry.fps, entry.window, geometry_frames=())))
+            paths = export_kinematics(items, variable_set, folder)
+        except KinematicsError as error:
+            self.export_message.setText(str(error))
+            return []
+        self.export_message.setText(f"Exported {len(paths)} files to {folder}.")
+        return paths
 
     def _request_preview(self, *_args) -> None:
         self.preview.request(self.table.variable_set(), self.files_panel.entries())

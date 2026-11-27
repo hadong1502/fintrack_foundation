@@ -24,9 +24,3 @@ def _stub(name: str, ticket: int):
 
 def library() -> tuple[LibraryEntry, ...]:
     _stub("library", 23)
-
-
-def export_kinematics(
-    items: Sequence[tuple[PoseFileEntry, Evaluation]], variable_set: VariableSet, folder: str | os.PathLike
-) -> list[Path]:
-    _stub("export_kinematics", 24)
