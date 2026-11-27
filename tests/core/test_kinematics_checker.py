@@ -133,7 +133,7 @@ def test_error_family_without_member():
 def test_error_member_out_of_range_names_index_value():
     text = "phi[i] = angle(p_t[i] - p_t[i-1], p_t[i+1] - p_t[i]) for i = 1..9"
     assert _error(text).message == (
-        "p_t[10] doesn't exist: tail keypoints go from p_t[0] (swim bladder) to p_t[9]. (when i = 9)"
+        "p_t[10] doesn't exist: the body chain goes from p_t[-1] (p_sb - v_inv, the head end) to p_t[9]. (when i = 9)"
     )
 
 

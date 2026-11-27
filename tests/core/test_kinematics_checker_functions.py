@@ -125,7 +125,7 @@ def test_deps_include_families_and_ranges():
         ("x = Theta[1]", "Unknown name 'Theta'. Did you mean 'theta'?"),
         ("x = theta[10]", "theta[10] doesn't exist: theta is defined for 1..9."),
         ("x = L[1]", "L is not a family, so it can't take [ ]."),
-        ("x = p_t[10]", "p_t[10] doesn't exist: tail keypoints go from p_t[0] (swim bladder) to p_t[9]."),
+        ("x = p_t[10]", "p_t[10] doesn't exist: the body chain goes from p_t[-1] (p_sb - v_inv, the head end) to p_t[9]."),
         ("x = v_ref + 1", "can't add a vector and a number"),
         ("x = -p_t1", "can't negate a point"),
         ("x = v_ref * v_inv", "can't multiply two vectors; use dot(u, v) or cross(u, v)"),

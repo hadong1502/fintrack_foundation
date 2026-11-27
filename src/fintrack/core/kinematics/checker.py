@@ -241,12 +241,14 @@ class _Walker:
             return (sym.value_type, sym.unit)
         if name == "p_t":
             k = self.index_value(idx)
-            if not 0 <= k <= 9:
+            if not -1 <= k <= 9:
                 raise FormulaError(
-                    f"p_t[{k}] doesn't exist: tail keypoints go from p_t[0] (swim bladder) to p_t[9]."
-                    + self.when(idx),
+                    f"p_t[{k}] doesn't exist: the body chain goes from p_t[-1] (p_sb - v_inv, the head end) "
+                    "to p_t[9]." + self.when(idx),
                     node.span,
                 )
+            if k == -1:
+                self.deps.add("v_inv")
             return (POINT, "px")
         sym = self.family_symbol(name, node.span)
         k = self.index_value(idx)
