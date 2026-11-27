@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QSp
 from fintrack.core.kinematics import KinematicsError, check_variable_set, evaluate, export_kinematics, read_pose_file
 from fintrack.ui.kinematics.files_panel import PoseFilesPanel
 from fintrack.ui.kinematics.preview import PreviewEvaluator
+from fintrack.ui.kinematics.sketch import FishSketch
 from fintrack.ui.kinematics.trace_plot import TracePlot
 from fintrack.ui.kinematics.variable_table import VariableTable
 
@@ -30,7 +31,7 @@ class KinematicsTab(QWidget):
         super().__init__(parent)
         self.project = project
         self.files_panel = PoseFilesPanel(project)
-        self.sketch = QWidget()
+        self.sketch = FishSketch()
         self.table = VariableTable(project)
         self.plot = TracePlot()
         self.preview = PreviewEvaluator(self)
@@ -75,6 +76,22 @@ class KinematicsTab(QWidget):
         self.preview.evaluated.connect(self._on_evaluated)
         self.export_button.clicked.connect(lambda *_: self.export())
         self._request_preview()
+        self._wire_sketch()
+
+    def _wire_sketch(self) -> None:
+        self.table.variableSetChanged.connect(self._sketch_variable_set)
+        self.table.selectionChanged.connect(self.sketch.set_selected)
+        self.files_panel.entriesChanged.connect(self._sketch_entries)
+        self.plot.cursorMoved.connect(self.sketch.set_cursor_frame)
+        self._sketch_variable_set()
+        self.sketch.set_selected(self.table.selected_name())
+        self._sketch_entries()
+
+    def _sketch_variable_set(self, *_args) -> None:
+        self.sketch.set_variable_set(self.table.variable_set())
+
+    def _sketch_entries(self) -> None:
+        self.sketch.set_entries(self.files_panel.entries())
 
     def export(self) -> list[Path]:
         """Evaluate every ticked file afresh and write the export; [] when refused, cancelled or failed."""
