@@ -10,8 +10,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QInputMethodEvent, QTextCharFormat
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -74,6 +74,7 @@ class VariableTable(QWidget):
         self._row_checks: list = []  # latest RowCheck per row (None for a row not yet checked), aligned with rows
         self._building = False
         self._last_selected_name: str | None = None
+        self._spans: dict[int, tuple[int, int]] = {}  # row -> error span drawn in its line edit
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Definition", "Status", "Type", "Unit"])
@@ -150,6 +151,10 @@ class VariableTable(QWidget):
 
     def unit_text(self, row: int) -> str:
         return self.table.item(row, _COL_UNIT).text()
+
+    def highlighted_span(self, row: int) -> tuple[int, int] | None:
+        """The [start, end) error span drawn (red underline) in the row's definition, or None."""
+        return self._spans.get(row)
 
     # ----- editing
     def set_row_text(self, row: int, text: str) -> None:
@@ -273,7 +278,7 @@ class VariableTable(QWidget):
         for col in (_COL_STATUS, _COL_TYPE, _COL_UNIT):
             self.table.item(row, col).setBackground(QBrush(tint) if tint else QBrush())
         self._edit(row).setStyleSheet(self._edit_style(self._pinned[row], not check.ok))
-        self._select_error_span(row, check)
+        self._highlight_error_span(row, None if check.ok else check.span)
 
     @staticmethod
     def _edit_style(pinned: bool, error: bool) -> str:
@@ -292,15 +297,27 @@ class VariableTable(QWidget):
             label += f" ×{len(check.members)}"
         return label
 
-    def _select_error_span(self, row: int, check) -> None:
+    def _highlight_error_span(self, row: int, span: tuple[int, int] | None) -> None:
+        """Underline the error span in red without selecting it, so typing never replaces it. QLineEdit has no
+        per-character formats, so they go in through an input-method event (positions relative to the cursor)."""
         edit = self._edit(row)
-        if check.ok or check.span is None or not edit.hasFocus():
-            return
-        start, end = check.span
-        edit.setSelection(start, max(end - start, 0))
+        attrs = []
+        if span is not None and span[1] > span[0]:
+            fmt = QTextCharFormat()
+            fmt.setUnderlineStyle(QTextCharFormat.SpellCheckUnderline)
+            fmt.setUnderlineColor(_ERROR_FG)
+            fmt.setForeground(QBrush(_ERROR_FG))
+            start = span[0] - edit.cursorPosition()
+            attrs.append(QInputMethodEvent.Attribute(QInputMethodEvent.TextFormat, start, span[1] - span[0], fmt))
+            self._spans[row] = (span[0], span[1])
+        else:
+            self._spans.pop(row, None)
+        QCoreApplication.sendEvent(edit, QInputMethodEvent("", attrs))
 
     def _schedule_check(self, row: int) -> None:
         self.library_message.setText("")
+        if row in self._spans:  # the text changed, so the old span no longer points at the error
+            self._highlight_error_span(row, None)
         self.table.item(row, _COL_STATUS).setText("…")
         self.table.item(row, _COL_STATUS).setToolTip("")
         self.table.item(row, _COL_TYPE).setText("")
@@ -372,6 +389,7 @@ class VariableTable(QWidget):
             self.table.clearContents()
             self.table.setRowCount(len(definitions))
             self._pinned = [d.pinned for d in definitions]
+            self._spans = {}
             for row, d in enumerate(definitions):
                 edit = QLineEdit(d.text)
                 edit.setFrame(False)
