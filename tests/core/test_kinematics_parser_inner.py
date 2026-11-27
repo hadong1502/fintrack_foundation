@@ -83,3 +83,31 @@ def test_bracket_at_depth_51_is_too_deep():
 
 def test_bracket_at_depth_50_parses():
     assert parse_definition("x = " + "(" * 49 + "a[1]" + ")" * 49).expr.name == "a"
+
+
+def _depth(node) -> int:
+    kids = [getattr(node, a) for a in ("left", "right", "operand") if hasattr(node, a)]
+    kids += list(getattr(node, "args", ()))
+    return 1 + max((_depth(k) for k in kids), default=0)
+
+
+def test_mixed_chain_50_multiplications_then_50_additions_is_too_deep():
+    text = "x = " + "*".join(["1"] * 50) + "+1" * 50
+    assert _error(text).message == DEEP
+
+
+def test_mixed_chain_40_multiplications_then_10_additions_parses_with_bounded_height():
+    row = parse_definition("x = " + "*".join(["1"] * 41) + "+1" * 10)
+    assert _depth(row.expr) <= 51  # 50 operator levels plus the leaf
+
+
+def test_parentheses_plus_chain_at_exactly_50_levels_parses():
+    # 20 parentheses + 30 operators = 50 levels
+    row = parse_definition("x = " + "(" * 20 + "+".join(["1"] * 31) + ")" * 20)
+    assert row.expr is not None
+
+
+def test_parentheses_plus_chain_at_51_levels_raises_on_the_operator():
+    text = "x = " + "(" * 20 + "+".join(["1"] * 32) + ")" * 20
+    err = _error(text)
+    assert (err.message, err.span) == (DEEP, (85, 86))  # 31st operator: first '1' at 24, operator k at 25 + 2(k-1)

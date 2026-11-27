@@ -177,51 +177,51 @@ class _Parser:
     def leave(self) -> None:
         self.depth -= 1
 
-    def expr(self) -> Node:
-        node = self.term()
-        links = 0
+    # Every parse method returns (node, height). Height counts operator, unary-minus, call and parenthesis
+    # levels below a node (a leaf is 0). With the enclosing nesting in self.depth, the total never exceeds
+    # MAX_DEPTH, so later recursive walks over the tree are safe.
+    def link(self, op_tok: _Tok, left: tuple[Node, int], right: tuple[Node, int]) -> tuple[Node, int]:
+        height = 1 + max(left[1], right[1])
+        if self.depth + height > MAX_DEPTH:
+            raise FormulaError("This formula is nested too deeply.", op_tok.span)
+        node = BinOp(op_tok.kind, left[0], right[0], (left[0].span[0], right[0].span[1]))
+        return node, height
+
+    def expr(self) -> tuple[Node, int]:
+        acc = self.term()
         while self.tok.kind in ("+", "-"):
             op_tok = self.advance()
-            self.enter(op_tok)  # each link of a left-leaning chain is one level of the tree
-            links += 1
-            right = self.term()
-            node = BinOp(op_tok.kind, node, right, (node.span[0], right.span[1]))
-        self.depth -= links
-        return node
+            acc = self.link(op_tok, acc, self.term())
+        return acc
 
-    def term(self) -> Node:
-        node = self.unary()
-        links = 0
+    def term(self) -> tuple[Node, int]:
+        acc = self.unary()
         while self.tok.kind in ("*", "/"):
             op_tok = self.advance()
-            self.enter(op_tok)  # each link of a left-leaning chain is one level of the tree
-            links += 1
-            right = self.unary()
-            node = BinOp(op_tok.kind, node, right, (node.span[0], right.span[1]))
-        self.depth -= links
-        return node
+            acc = self.link(op_tok, acc, self.unary())
+        return acc
 
-    def unary(self) -> Node:
+    def unary(self) -> tuple[Node, int]:
         if self.tok.kind == "-":
             minus = self.advance()
             self.enter(minus)
-            operand = self.unary()
+            operand, height = self.unary()
             self.leave()
-            return Neg(operand, (minus.start, operand.span[1]))
+            return Neg(operand, (minus.start, operand.span[1])), height + 1
         return self.primary()
 
-    def primary(self) -> Node:
+    def primary(self) -> tuple[Node, int]:
         tok = self.tok
         if tok.kind == "NUM":
             self.advance()
-            return Num(float(tok.text), tok.span)
+            return Num(float(tok.text), tok.span), 0
         if tok.kind == "(":
             self.advance()
             self.enter(tok)
-            inner = self.expr()
+            inner, height = self.expr()
             close = self.close_paren(tok)
             self.leave()
-            return replace(inner, span=(tok.start, close.end))
+            return replace(inner, span=(tok.start, close.end)), height + 1
         if tok.kind == "NAME":
             self.advance()
             if self.tok.kind == "(":
@@ -232,8 +232,8 @@ class _Parser:
                 index = self.index()
                 close = self.expect_close("]")
                 self.leave()
-                return Ref(tok.text, index, (tok.start, close.end))
-            return Ref(tok.text, None, tok.span)
+                return Ref(tok.text, index, (tok.start, close.end)), 0
+            return Ref(tok.text, None, tok.span), 0
         raise self.unexpected()
 
     def close_paren(self, open_tok: _Tok) -> _Tok:
@@ -250,20 +250,24 @@ class _Parser:
             raise self.expected(f"'{kind}'")
         raise self.unexpected()
 
-    def call(self, name: _Tok) -> Node:
+    def call(self, name: _Tok) -> tuple[Node, int]:
         open_tok = self.advance()
         self.enter(open_tok)
         args: list[Node] = []
+        height = 0
         if self.tok.kind != ")":
-            args.append(self.arg())
-            while self.tok.kind == ",":
+            while True:
+                node, h = self.arg()
+                args.append(node)
+                height = max(height, h)
+                if self.tok.kind != ",":
+                    break
                 self.advance()
-                args.append(self.arg())
         close = self.close_paren(open_tok)
         self.leave()
-        return Call(name.text, tuple(args), (name.start, close.end))
+        return Call(name.text, tuple(args), (name.start, close.end)), height + 1
 
-    def arg(self) -> Node:
+    def arg(self) -> tuple[Node, int]:
         # A range such as phi[1..i] is only allowed as a whole call argument.
         if self.tok.kind == "NAME" and self.peek().kind == "[":
             save = self.pos
@@ -278,7 +282,7 @@ class _Parser:
                 self.leave()
                 if self.tok.kind not in (",", ")", "END"):
                     raise self.unexpected()
-                return RangeRef(name.text, lo, hi, (name.start, close.end))
+                return RangeRef(name.text, lo, hi, (name.start, close.end)), 0
             self.leave()
             self.pos = save
         return self.expr()
@@ -352,7 +356,7 @@ def parse_definition(text: str) -> ParsedRow:
     name, bracket_var = m.group(1), m.group(2)
 
     parser = _Parser(text, tokens, eq_idx + 1)
-    expr = parser.expr()
+    expr, _ = parser.expr()
     family_var: str | None = None
     family_range: tuple[int, int] | None = None
     if parser.tok.kind == "NAME" and parser.tok.text == "for":
