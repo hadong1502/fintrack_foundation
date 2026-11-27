@@ -1,9 +1,10 @@
 """Builders for the evaluation acceptance tests of ticket #21 (spec #16): literal synthetic fish tracks and
-variable sets. Coordinates are image pixels (y points down)."""
+variable sets (plus chain_fish for ticket #23). Coordinates are image pixels (y points down)."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -64,3 +65,35 @@ def rot_track(angles_deg) -> PoseTrack:
     tr = straight_fish(T=len(a))
     tr.xy[:, KEYPOINT_NAMES.index("p_t6")] = np.array([100.0, 100.0]) + 50.0 * np.stack([np.sin(a), np.cos(a)], axis=1)
     return tr
+
+
+def chain_fish(turns_deg: Sequence[float], rotate_deg: float = 0.0, T: int = 1) -> PoseTrack:
+    """A fish whose tail is a chain of nine 10 px segments. p_eyeL (195, 80), p_eyeR (205, 80), p_sb (200, 100).
+    Segment k runs p_t[k-1] -> p_t[k] (k = 1..9, p_t[0] = p_sb) with screen heading h_k = sum(turns_deg[:k]) degrees
+    counter-clockwise on screen from straight down, so its image direction is (sin h_k, cos h_k). The whole pose is
+    then rotated by rotate_deg counter-clockwise on screen about p_sb: (x, y) -> (x cos r + y sin r,
+    -x sin r + y cos r) relative to p_sb. turns_deg is 9 turns (the same every frame, T frames) or a (T, 9) array."""
+    turns = np.asarray(turns_deg, dtype=float)
+    if turns.ndim == 1:
+        turns = np.broadcast_to(turns, (T, turns.shape[0]))
+    elif T not in (1, turns.shape[0]):
+        raise ValueError(f"turns_deg has {turns.shape[0]} frames but T = {T}")
+    if turns.shape[1] != 9:
+        raise ValueError("chain_fish needs 9 turns per frame")
+    n = turns.shape[0]
+    sb = np.array([200.0, 100.0])
+    h = np.radians(np.cumsum(turns, axis=1))  # (n, 9): heading of segment k at column k-1
+    steps = 10.0 * np.stack([np.sin(h), np.cos(h)], axis=-1)  # (n, 9, 2)
+    rel = {"p_eyeL": np.broadcast_to(np.array([-5.0, -20.0]), (n, 2)),
+           "p_eyeR": np.broadcast_to(np.array([5.0, -20.0]), (n, 2)),
+           "p_sb": np.zeros((n, 2))}
+    chain = np.cumsum(steps, axis=1)
+    for k in range(1, 10):
+        rel[f"p_t{k}"] = chain[:, k - 1]
+    r = math.radians(rotate_deg)
+    c, s = math.cos(r), math.sin(r)
+    pts = {}
+    for name, d in rel.items():
+        x, y = d[:, 0], d[:, 1]
+        pts[name] = sb + np.stack([x * c + y * s, -x * s + y * c], axis=1)
+    return make_track(pts, n)
