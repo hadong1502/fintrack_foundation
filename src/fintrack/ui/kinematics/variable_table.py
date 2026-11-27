@@ -85,6 +85,8 @@ class VariableTable(QWidget):
         header.setSectionResizeMode(_COL_UNIT, QHeaderView.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
 
+        self.choose_library_entries: Callable = lambda entries: None
+        self.library_message = QLabel()
         self.error_label = QLabel()
         self.error_label.setStyleSheet("color: #c81e1e;")
         self.error_label.setWordWrap(True)
@@ -159,6 +161,9 @@ class VariableTable(QWidget):
         self.select_row(row)
         self._schedule_check(row)
         return row
+
+    def add_library_entries(self, entries) -> list[str]:
+        raise NotImplementedError
 
     def delete_row(self, row: int) -> bool:
         if not 0 <= row < self.row_count() or self._pinned[row]:
