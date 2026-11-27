@@ -16,21 +16,10 @@ from fintrack.core.kinematics.types import (
 
 if TYPE_CHECKING:
     from fintrack.core.project import Project
-    from fintrack.core.types import PoseTrack
 
 
 def _stub(name: str, ticket: int):
     raise NotImplementedError(f"{name} is implemented by ticket #{ticket} of spec #16")
-
-
-def evaluate(
-    variable_set: VariableSet, track: PoseTrack, fps: float, window: tuple[int, int] | None = None
-) -> Evaluation:
-    _stub("evaluate", 21)
-
-
-def example_pose() -> PoseTrack:
-    _stub("example_pose", 21)
 
 
 def library() -> tuple[LibraryEntry, ...]:

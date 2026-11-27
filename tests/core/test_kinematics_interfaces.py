@@ -222,7 +222,7 @@ def test_library_entry_constructs_with_catalogue_fields():
         ("read_pose_file", [("path", E), ("likelihood_cutoff", None)]),
         ("discover_pose_files", [("project", E)]),
         ("pose_file_fps", [("path", E), ("project", None)]),
-        ("evaluate", [("variable_set", E), ("track", E), ("fps", E), ("window", None)]),
+        ("evaluate", [("variable_set", E), ("track", E), ("fps", E), ("window", None), ("geometry_frames", None)]),
         ("example_pose", []),
         ("library", []),
         ("export_kinematics", [("items", E), ("variable_set", E), ("folder", E)]),

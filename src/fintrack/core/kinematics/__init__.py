@@ -11,9 +11,8 @@ from fintrack.core.kinematics.compiler import (
     save_variable_set,
 )
 from fintrack.core.kinematics.language import FormulaError
+from fintrack.core.kinematics.evaluate import evaluate, example_pose
 from fintrack.core.kinematics.stubs import (
-    evaluate,
-    example_pose,
     export_kinematics,
     library,
 )
