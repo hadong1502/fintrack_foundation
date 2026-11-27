@@ -33,9 +33,12 @@ from fintrack.core.kinematics import (
     ValueType,
     VariableSet,
     compile_variable_set,
+    library,
     load_variable_set,
     save_variable_set,
 )
+from fintrack.core.kinematics.language import FormulaError, parse_definition
+from fintrack.ui.kinematics.library_dialog import LibraryDialog
 
 if TYPE_CHECKING:
     from fintrack.core import Project
@@ -85,8 +88,9 @@ class VariableTable(QWidget):
         header.setSectionResizeMode(_COL_UNIT, QHeaderView.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
 
-        self.choose_library_entries: Callable = lambda entries: None
+        self.choose_library_entries: Callable = self._dialog_choose_library_entries
         self.library_message = QLabel()
+        self.library_message.setWordWrap(True)
         self.error_label = QLabel()
         self.error_label.setStyleSheet("color: #c81e1e;")
         self.error_label.setWordWrap(True)
@@ -97,8 +101,6 @@ class VariableTable(QWidget):
         self.save_button = QPushButton("Save")
         self.load_button = QPushButton("Load")
         self.library_button = QPushButton("From library…")
-        self.library_button.setEnabled(False)
-        self.library_button.setToolTip("Coming with the variable library")
 
         buttons = QHBoxLayout()
         for b in (self.add_button, self.delete_button, self.up_button, self.down_button, self.save_button,
@@ -107,6 +109,7 @@ class VariableTable(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(self.table, 1)
         layout.addLayout(buttons)
+        layout.addWidget(self.library_message)
         layout.addWidget(self.error_label)
 
         self.add_button.clicked.connect(lambda: self.add_row())
@@ -115,6 +118,7 @@ class VariableTable(QWidget):
         self.down_button.clicked.connect(lambda: self._move_selected(1))
         self.save_button.clicked.connect(self._save_clicked)
         self.load_button.clicked.connect(self._load_clicked)
+        self.library_button.clicked.connect(self._library_clicked)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -163,7 +167,33 @@ class VariableTable(QWidget):
         return row
 
     def add_library_entries(self, entries) -> list[str]:
-        raise NotImplementedError
+        defs = list(self.variable_set().definitions)
+        defined = {n for n in (self._name_of(d.text) for d in defs) if n is not None}
+        skipped: list[str] = []
+        added = 0
+        for entry in entries:
+            for d in entry.definitions:
+                name = self._name_of(d.text)
+                if name in defined:
+                    if name not in skipped:
+                        skipped.append(name)
+                    continue
+                defined.add(name)
+                defs.append(Definition(d.text))
+                added += 1
+        if added:
+            self._rebuild(defs, self._row_checks + [None] * added)
+            self.select_row(len(defs) - 1)
+            for row in range(len(defs) - added, len(defs)):
+                self._schedule_check(row)
+        return skipped
+
+    @staticmethod
+    def _name_of(text: str) -> str | None:
+        try:
+            return parse_definition(text).name
+        except FormulaError:
+            return None
 
     def delete_row(self, row: int) -> bool:
         if not 0 <= row < self.row_count() or self._pinned[row]:
@@ -295,6 +325,19 @@ class VariableTable(QWidget):
         self._rebuild(loaded.definitions)
         self.check_now()
         return True
+
+    def _dialog_choose_library_entries(self, entries):
+        dialog = LibraryDialog(entries, self)
+        return dialog.chosen() if dialog.exec() == LibraryDialog.Accepted else None
+
+    def _library_clicked(self) -> None:
+        chosen = self.choose_library_entries(library())
+        self.library_message.setText("")
+        if chosen is None:
+            return
+        skipped = self.add_library_entries(chosen)
+        if skipped:
+            self.library_message.setText(f"Kept your existing rows: {', '.join(skipped)}.")
 
     def _dialog_save_path(self) -> Path | None:
         name, _ = QFileDialog.getSaveFileName(self, "Save variable set", "", "Variable set (*.fintrack-vars)")

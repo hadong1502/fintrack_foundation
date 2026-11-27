@@ -249,8 +249,9 @@ def test_selected_name_is_name_of_selected_row(qtbot, tmp_path):
     assert t.selected_name() == "v_ref"
 
 
-def test_library_button_is_disabled_until_library_ticket(qtbot, tmp_path):
-    assert _table(qtbot, tmp_path).library_button.isEnabled() is False
+def test_library_button_is_enabled_without_placeholder_tooltip(qtbot, tmp_path):
+    button = _table(qtbot, tmp_path).library_button
+    assert (button.isEnabled(), button.toolTip()) == (True, "")
 
 
 def test_variable_set_changed_signal_has_one_check_per_row(qtbot, tmp_path):
