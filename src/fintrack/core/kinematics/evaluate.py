@@ -16,8 +16,15 @@ import numpy as np
 import pandas as pd
 
 from fintrack.core.kinematics.compiler import compile_variable_set
-from fintrack.core.kinematics.language import BinOp, Call, Index, Neg, Node, Num, RangeRef, Ref
-from fintrack.core.kinematics.types import KEYPOINT_NAMES, Evaluation, KinematicsError, ValueType, VariableSet
+from fintrack.core.kinematics.language import BinOp, Call, Index, Neg, Node, Num, ParsedRow, RangeRef, Ref
+from fintrack.core.kinematics.types import (
+    KEYPOINT_NAMES,
+    Evaluation,
+    GeometryItem,
+    KinematicsError,
+    ValueType,
+    VariableSet,
+)
 
 if TYPE_CHECKING:
     from fintrack.core.types import PoseTrack
@@ -170,6 +177,7 @@ class _Evaluator:
             (self.frames >= window[0]) & (self.frames <= window[1])
         )
         self.node_types: dict = {}  # checked (type, unit) of every node of the row being walked
+        self.vals: dict | None = None  # id(node) -> value for the column being walked; None = not recording
 
     def keypoint(self, name: str) -> np.ndarray:
         return self.xy[:, _KEYPOINT_INDEX[name]]
@@ -188,6 +196,12 @@ class _Evaluator:
         return self.store[f"{node.name}_{k}"]
 
     def walk(self, node: Node):
+        v = self._walk(node)
+        if self.vals is not None:
+            self.vals[id(node)] = v
+        return v
+
+    def _walk(self, node: Node):
         if isinstance(node, Num):
             return float(node.value)
         if isinstance(node, Ref):
@@ -281,6 +295,100 @@ class _Evaluator:
         return float(vals[np.argmax(np.abs(vals))])  # tabsmax: signed, first on a tie
 
 
+class _Geometry:
+    """Builds the GeometryItems of one column from the values recorded while it was walked. Arrays are indexed to
+    the requested frames (a copy) when an item is made, so nothing shares memory with the track."""
+
+    def __init__(self, ev: _Evaluator, frame_numbers: Sequence[int] | None, store: dict[str, tuple]):
+        self.ev = ev
+        self.store = store  # column name -> its items, for every column done so far
+        self.rows: np.ndarray | None = None
+        if frame_numbers is not None:
+            at = {int(f): i for i, f in enumerate(ev.frames)}
+            self.rows = np.array([at.get(int(f), -1) for f in frame_numbers], dtype=int)
+
+    def take(self, a: np.ndarray) -> np.ndarray:
+        if self.rows is None:
+            return np.array(a, dtype=float)
+        out = np.full((len(self.rows),) + a.shape[1:], np.nan)
+        ok = self.rows >= 0
+        out[ok] = a[self.rows[ok]]
+        return out
+
+    def item(self, kind: str, label: str, *pts: np.ndarray) -> GeometryItem:
+        return GeometryItem(kind, np.stack([self.take(p) for p in pts], axis=1), label)
+
+    def column(self, row: ParsedRow, col: str, vals: dict) -> tuple:
+        self.row, self.vals, self.col = row, vals, col
+        return tuple(self.node(row.expr, True))
+
+    @staticmethod
+    def merge(*groups) -> list:
+        """The items of the groups in order, each object once."""
+        out: list = []
+        for g in groups:
+            for it in g:
+                if not any(it is o for o in out):
+                    out.append(it)
+        return out
+
+    def text(self, node: Node) -> str:
+        return self.row.text[node.span[0] : node.span[1]].strip()
+
+    def node(self, node: Node, top: bool = False) -> list:
+        if isinstance(node, Num):
+            return []
+        if isinstance(node, Ref):
+            return self.reference(node, top)
+        if isinstance(node, RangeRef):
+            ev = self.ev
+            return self.merge(*[self.store[f"{node.name}_{k}"] for k in range(ev.index(node.lo), ev.index(node.hi) + 1)])
+        label = self.col if top else self.text(node)
+        value = self.vals[id(node)]
+        if isinstance(node, Neg):
+            return self.merge(self.node(node.operand), self.own(value, label))
+        if isinstance(node, BinOp):
+            return self.merge(self.node(node.left), self.node(node.right), self.own(value, label))
+        args = [self.node(a) for a in node.args]
+        return self.merge(*args, self.call_items(node, value, label))
+
+    def reference(self, node: Ref, top: bool) -> list:
+        ev = self.ev
+        if node.index is None:
+            if node.name not in _KEYPOINT_INDEX:  # another definition: its items, nothing new
+                return list(self.store[node.name])
+            name = node.name
+        else:
+            k = ev.index(node.index)
+            if node.name != "p_t":  # a family member
+                return list(self.store[f"{node.name}_{k}"])
+            name = "p_sb" if k == 0 else f"p_t{k}"
+        return [self.item("point", self.col if top else name, self.vals[id(node)])]
+
+    def own(self, value, label: str) -> list:
+        if isinstance(value, Vec):
+            return [self.item("vector", label, value.start, value.start + value.dir)]
+        if _is_point(value):
+            return [self.item("point", label, value)]
+        return []
+
+    def call_items(self, node: Call, value, label: str) -> list:
+        f = node.func
+        if f == "angle":
+            u, v = (self.vals[id(a)] for a in node.args)
+            return [self.item("angle", label, u.start, u.start + u.dir, u.start + v.dir)]
+        if f in ("dist", "lateral", "along"):
+            p, q = (self.vals[id(a)] for a in node.args)
+            if not isinstance(q, Vec):  # dist(p, q): a vector from p to q
+                return [self.item("vector", label, p, q)]
+            n2 = _dot(q.dir, q.dir)
+            t = _dot(p - q.start, q.dir) / _safe(n2)
+            foot = np.where((n2 == 0)[:, None], np.nan, q.start + q.dir * t[:, None])
+            axis = self.item("axis", self.text(node.args[1]), q.start, q.start + q.dir)
+            return [axis, self.item("projection", label, p, foot)]
+        return self.own(value, label)
+
+
 def evaluate(
     variable_set: VariableSet,
     track: PoseTrack,
@@ -303,13 +411,20 @@ def evaluate(
     compiled = compile_variable_set(variable_set)
     store: dict = {}
     ev = _Evaluator(track, store, float(fps), window)
+    geo_store: dict[str, tuple] = {}
+    geo = None if geometry_frames is not None and len(geometry_frames) == 0 else _Geometry(ev, geometry_frames, geo_store)
     with np.errstate(all="ignore"):
         for name in compiled.order:
             row = compiled.rows[name]
             ev.node_types = row.node_types
             for m in row.members or (None,):
                 ev.var = m
-                store[name if m is None else f"{name}_{m}"] = ev.walk(row.parsed.expr)
+                col = name if m is None else f"{name}_{m}"
+                ev.vals = {} if geo is not None else None
+                store[col] = ev.walk(row.parsed.expr)
+                if geo is not None:
+                    geo_store[col] = geo.column(row.parsed, col, ev.vals)
+        ev.vals = None
 
     traces: dict[str, np.ndarray] = {}
     summaries: dict[str, float] = {}
@@ -324,9 +439,22 @@ def evaluate(
             col = check.name if m is None else f"{check.name}_{m}"
             value_types[col] = row.value_type
             units[col] = row.unit
-            geometry[col] = ()
+            if geo is not None:
+                geometry[col] = geo_store[col]
             if row.value_type in _TRACE_TYPES:
                 traces[col] = np.broadcast_to(np.asarray(store[col], dtype=np.float64), (ev.T,)).copy()
             elif row.value_type is ValueType.SUMMARY:
                 summaries[col] = float(store[col])
     return Evaluation(compiled.checks, traces, summaries, value_types, units, geometry, np.asarray(track.frames))
+
+
+def example_pose() -> PoseTrack:
+    """A one-frame bent fish for the empty-state sketch: eyes level above the swim bladder, nine equal tail segments
+    each turning a further 8 degrees counter-clockwise on screen."""
+    from fintrack.core.types import PoseTrack
+
+    pts = [np.array([190.0, 100.0]), np.array([210.0, 100.0]), np.array([200.0, 120.0])]
+    for k in range(1, 10):
+        a = math.radians(8.0 * k)
+        pts.append(pts[-1] + 14.0 * np.array([math.sin(a), math.cos(a)]))
+    return PoseTrack(frames=np.array([0]), xy=np.array(pts)[None], likelihood=np.ones((1, 12)))

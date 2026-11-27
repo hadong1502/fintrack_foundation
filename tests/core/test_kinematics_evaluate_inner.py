@@ -59,3 +59,27 @@ def test_tabsmax_keeps_sign_and_first_on_tie():
     assert ev.summaries["pk"] == 3.0
     ev = evaluate(vs("x = along(p_t6, v_inv)", "pk = tabsmax(x - 60)"), ramp_track(np.array([1.0, -3.0, 3.0])), 100.0)
     assert ev.summaries["pk"] == -3.0
+
+
+def test_geometry_does_not_share_memory_with_the_track():
+    tr = straight_fish()
+    for frames in (None, (0, 1)):
+        items = evaluate(vs("a = angle(v_inv, p_t6 - p_sb)"), tr, 100.0, geometry_frames=frames).geometry["a"]
+        assert items and all(not np.shares_memory(it.xy, tr.xy) for it in items)
+
+
+def test_geometry_of_numbers_summaries_and_time_functions_carries_argument_items_once():
+    ev = evaluate(vs("a = angle(v_inv, p_t6 - p_sb)", "s = tmax(smooth(a, 3)) + 1"), straight_fish(), 100.0)
+    assert [it.label for it in ev.geometry["s"]] == [it.label for it in ev.geometry["a"]]
+    assert all(any(it is jt for jt in ev.geometry["s"]) for it in ev.geometry["a"])
+
+
+def test_point_node_labelled_with_source_text_and_p_t0_is_p_sb():
+    items = evaluate(vs("d = dist(mid(p_t[0], p_t3), p_t6)"), straight_fish(), 100.0).geometry["d"]
+    assert {it.label for it in items if it.kind == "point"} == {"p_sb", "p_t3", "mid(p_t[0], p_t3)", "p_t6"}
+    assert [it.kind for it in items if it.kind == "vector"] == ["vector"]
+
+
+def test_zero_length_axis_gives_missing_projection():
+    items = evaluate(vs("l = lateral(p_t6, p_sb - p_sb)"), straight_fish(), 100.0).geometry["l"]
+    assert np.isnan(next(it for it in items if it.kind == "projection").xy[:, 1]).all()
