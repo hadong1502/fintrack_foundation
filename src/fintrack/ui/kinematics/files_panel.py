@@ -41,6 +41,14 @@ def _key(p: str | os.PathLike) -> str:
     return os.path.normcase(str(Path(p)))
 
 
+def _ordered(window: tuple[int, int] | None) -> tuple[int, int] | None:
+    """A window with start <= end (a reversed one is swapped), or None."""
+    if window is None:
+        return None
+    a, b = int(window[0]), int(window[1])
+    return (a, b) if a <= b else (b, a)
+
+
 class PoseFilesPanel(QWidget):
     """One row per project video with a successful run (run chosen from a dropdown) plus added external files."""
 
@@ -52,6 +60,8 @@ class PoseFilesPanel(QWidget):
         self.ask_fps: Callable[[Path], float | None] = self._ask_fps_dialog
         self._entries: list[PoseFileEntry] = []
         self._runs: dict[str, list[PoseFileEntry]] = {}  # video_id -> successful runs, newest first
+        self._relocations: dict[str, tuple[str, str]] = {}  # key(recorded run output) -> (recorded, new path)
+        self._ranges: dict[str, tuple[tuple, tuple[int, int] | None]] = {}  # key(path) -> (file stamp, frames)
         self._load()
 
         outer = QVBoxLayout(self)
@@ -71,10 +81,15 @@ class PoseFilesPanel(QWidget):
     # --- state -------------------------------------------------------------------------------------------------
 
     def _load(self) -> None:
-        saved = self.project.kinematics_state().pose_files
+        state = self.project.kinematics_state()
+        saved = state.pose_files
+        self._relocations = {_key(old): (old, new) for old, new in state.relocations}
         self._runs = {}
         order: list[str] = []
         for e in discover_pose_files(self.project):
+            moved = self._relocations.get(_key(e.path))
+            if moved is not None:
+                e = self._moved_entry(e, Path(moved[1]))
             if e.video_id not in self._runs:
                 order.append(e.video_id)
             self._runs.setdefault(e.video_id, []).append(e)
@@ -85,14 +100,30 @@ class PoseFilesPanel(QWidget):
             s = saved_run.get(vid)
             chosen = next((r for r in runs if s and r.run_date == s.run_date), runs[0])
             if s:
-                chosen = dataclasses.replace(chosen, ticked=s.ticked, window=s.window)
+                chosen = dataclasses.replace(chosen, ticked=s.ticked, window=_ordered(s.window))
             entries.append(chosen)
-        entries += [e for e in saved if e.source != "run"]
+        entries += [dataclasses.replace(e, window=_ordered(e.window)) for e in saved if e.source != "run"]
         self._entries = entries
 
     def _save(self) -> None:
         state = self.project.kinematics_state()
-        self.project.set_kinematics_state(dataclasses.replace(state, pose_files=tuple(self._entries)))
+        self.project.set_kinematics_state(
+            dataclasses.replace(
+                state, pose_files=tuple(self._entries), relocations=tuple(self._relocations.values())
+            )
+        )
+
+    def _moved_entry(self, e: PoseFileEntry, new_path: Path) -> PoseFileEntry:
+        """The entry at its new place, with fps re-derived there: the json beside it, else the matching project
+        video (a run row's own video), else the fps it already had."""
+        fps = pose_file_fps(new_path, self.project)
+        if fps is None and e.source == "run" and e.video_id is not None:
+            try:
+                video_fps = float(self.project.video(e.video_id).fps)
+            except Exception:  # noqa: BLE001  # the video may be gone from the project
+                video_fps = 0.0
+            fps = video_fps if video_fps > 0 else None
+        return dataclasses.replace(e, path=new_path, fps=fps if fps is not None else e.fps)
 
     def _changed(self) -> None:
         self._save()
@@ -141,6 +172,9 @@ class PoseFilesPanel(QWidget):
             except PoseFileError as err:
                 errors.append(str(err))
                 continue
+            except Exception as err:  # noqa: BLE001  # e.g. ValueError from non-numeric cells; never escape the slot
+                errors.append(f"Couldn't read {path.name}: {err}")
+                continue
             fps = pose_file_fps(path, self.project)
             if fps is None:
                 fps = self.ask_fps(path)
@@ -157,7 +191,44 @@ class PoseFilesPanel(QWidget):
         self._update(path, ticked=bool(on))
 
     def set_window(self, path: str | os.PathLike, window: tuple[int, int] | None) -> None:
-        self._update(path, window=None if window is None else (int(window[0]), int(window[1])))
+        """Set the frame window; start <= end always holds and, when the file can be read, both ends are clamped to
+        the recording's first..last frame."""
+        window = _ordered(window)
+        rng = self.frame_range(path) if window is not None else None
+        if window is not None and rng is not None:
+            lo, hi = rng
+            window = (min(max(window[0], lo), hi), min(max(window[1], lo), hi))
+        self._update(path, window=window)
+
+    def frame_range(self, path: str | os.PathLike) -> tuple[int, int] | None:
+        """(first, last) frame number of the pose file, or None when it can't be read. Cached per file version."""
+        p = Path(path)
+        try:
+            st = p.stat()
+        except OSError:
+            return None
+        stamp = (st.st_mtime_ns, st.st_size)
+        cached = self._ranges.get(_key(p))
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        try:
+            frames = read_pose_file(p).frames
+            rng = (int(frames.min()), int(frames.max())) if len(frames) else None
+        except Exception:  # noqa: BLE001  # unreadable: no range to clamp to
+            rng = None
+        self._ranges[_key(p)] = (stamp, rng)
+        return rng
+
+    def _window_toggled(self, path: Path, on: bool) -> None:
+        """Ticking "Window" starts from the whole recording; a file without a readable range keeps no window."""
+        if not on:
+            self.set_window(path, None)
+            return
+        rng = self.frame_range(path)
+        if rng is None:
+            self._rebuild()
+            return
+        self.set_window(path, rng)
 
     def set_likelihood_cutoff(self, path: str | os.PathLike, value: float | None) -> None:
         self._update(path, likelihood_cutoff=None if value is None else float(value))
@@ -167,7 +238,21 @@ class PoseFilesPanel(QWidget):
         self._changed()
 
     def relocate(self, path: str | os.PathLike, new_path: str | os.PathLike) -> None:
-        self._update(path, path=Path(new_path))
+        """Point a row at the file's new place. fps is re-derived there; a run row's move is remembered in the
+        project so the run history (which still names the old place) is corrected on every load."""
+        i = self._index(path)
+        e = self._entries[i]
+        new = Path(new_path)
+        moved = self._moved_entry(e, new)
+        if e.source == "run":
+            recorded = next((old for old, cur in self._relocations.values() if _key(cur) == _key(e.path)), str(e.path))
+            self._relocations[_key(recorded)] = (recorded, str(new))
+            runs = self._runs.get(e.video_id, [])
+            for k, r in enumerate(runs):
+                if r.run_date == e.run_date:
+                    runs[k] = dataclasses.replace(r, path=new, fps=moved.fps)
+        self._entries[i] = moved
+        self._changed()
 
     def is_missing(self, path: str | os.PathLike) -> bool:
         return not Path(path).is_file()
@@ -233,17 +318,25 @@ class PoseFilesPanel(QWidget):
         win = QCheckBox("Window")
         win.setChecked(e.window is not None)
         start, end = QSpinBox(), QSpinBox()
+        lo, hi = 0, _MAX_FRAME
+        if e.window is not None:
+            lo, hi = self.frame_range(path) or (lo, hi)
         for s in (start, end):
-            s.setRange(0, _MAX_FRAME)
+            s.setRange(lo, hi)
             s.setEnabled(e.window is not None)
         if e.window is not None:
             start.setValue(e.window[0])
             end.setValue(e.window[1])
+            start.setMaximum(end.value())  # keep start <= end while editing
+            end.setMinimum(start.value())
+        start.valueChanged.connect(lambda v: end.setMinimum(v))
+        end.valueChanged.connect(lambda v: start.setMaximum(v))
 
         def window_changed(*_):
-            self.set_window(path, (start.value(), end.value()) if win.isChecked() else None)
+            if win.isChecked():
+                self.set_window(path, (start.value(), end.value()))
 
-        win.toggled.connect(window_changed)
+        win.toggled.connect(lambda on, p=path: self._window_toggled(p, on))
         start.editingFinished.connect(window_changed)
         end.editingFinished.connect(window_changed)
         for w in (win, start, end):

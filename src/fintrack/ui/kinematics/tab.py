@@ -30,6 +30,9 @@ class KinematicsTab(QWidget):
     def __init__(self, project: Project, parent: QWidget | None = None):
         super().__init__(parent)
         self.project = project
+        # Read before the panels save anything: a corrupt section is replaced by the defaults on the first save.
+        self.state_message = QLabel(project.kinematics_state_error() or "")
+        self.state_message.setVisible(bool(self.state_message.text()))
         self.files_panel = PoseFilesPanel(project)
         self.sketch = FishSketch()
         self.table = VariableTable(project)
@@ -68,6 +71,7 @@ class KinematicsTab(QWidget):
         outer.addWidget(bottom_widget)
         outer.setSizes([450, 300])
         layout = QVBoxLayout(self)
+        layout.addWidget(self.state_message)
         layout.addWidget(outer)
 
         self.table.variableSetChanged.connect(self._request_preview)
@@ -118,10 +122,19 @@ class KinematicsTab(QWidget):
                     track = read_pose_file(entry.path, entry.likelihood_cutoff)
                 except Exception as error:  # noqa: BLE001  # a garbage file can raise any library error
                     raise KinematicsError(f"Can't export: couldn't read {Path(entry.path).name}: {error}") from error
-                items.append((entry, evaluate(variable_set, track, entry.fps, entry.window, geometry_frames=())))
+                try:
+                    ev = evaluate(variable_set, track, entry.fps, entry.window, geometry_frames=())
+                except Exception as error:  # noqa: BLE001  # never escape the Qt slot
+                    raise KinematicsError(
+                        f"Can't export: couldn't evaluate {Path(entry.path).name}: {error}"
+                    ) from error
+                items.append((entry, ev))
             paths = export_kinematics(items, variable_set, folder)
         except KinematicsError as error:
             self.export_message.setText(str(error))
+            return []
+        except Exception as error:  # noqa: BLE001  # anything else is shown too; nothing escapes the Qt slot
+            self.export_message.setText(f"Export failed: {error}")
             return []
         self.export_message.setText(f"Exported {len(paths)} files to {folder}.")
         return paths
@@ -132,12 +145,22 @@ class KinematicsTab(QWidget):
     def _show_preview(self, *_args) -> None:
         self.plot.show_variable(self.preview.results(), self.table.selected_name())
 
-    def _on_evaluated(self, _results) -> None:
+    def _on_evaluated(self, results) -> None:
         self._show_preview()
         labels = {e.path: e.video_id or Path(e.path).stem for e in self.files_panel.entries()}
-        self.preview_message.setText(
-            "\n".join(
-                f"Couldn't read {labels.get(path, Path(path).stem)}: {message}"
-                for path, message in self.preview.errors().items()
-            )
-        )
+
+        def label(path) -> str:
+            return labels.get(path, Path(path).stem)
+
+        lines = [f"Couldn't read {label(path)}: {message}" for path, message in self.preview.errors().items()]
+        lines += [
+            f"Couldn't evaluate {label(path)}: {message}"
+            for path, message in self.preview.evaluation_errors().items()
+        ]
+        lines += [
+            f"{label(entry.path)}: {ev.frames_with_missing_keypoints} frames have missing keypoints; values that "
+            "use them are empty there (not interpolated)."
+            for entry, ev in results
+            if ev.frames_with_missing_keypoints
+        ]
+        self.preview_message.setText("\n".join(lines))
