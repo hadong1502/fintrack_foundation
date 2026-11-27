@@ -7,7 +7,10 @@ geometry_frames=(frame,))`` plus the reference axis, which is always drawn. Ever
 (``drawn_items``, ``pose_xy``, ``value_text``) for tests.
 
 Work is lazy: setters only mark the view stale and schedule a repaint; the evaluation runs once when the view is next
-painted or queried, so a burst of cursor moves costs one evaluation per repaint.
+painted or queried, so a burst of cursor moves costs one evaluation per repaint. Evaluation is kept cheap on the GUI
+thread: only the rows the shown column and the reference axis need are evaluated, with geometry for a block of
+``GEOMETRY_BLOCK`` frames around the cursor, and the result is cached, so a cursor move inside the block evaluates
+nothing.
 """
 
 from __future__ import annotations
@@ -45,6 +48,8 @@ _TAIL = [KEYPOINT_NAMES.index(f"p_t{k}") for k in range(1, 10)]
 _KEYPOINT_COLOR = {kp: QColor(*KEYPOINT_COLORS[name]) for kp, name in zip(KEYPOINT_NAMES, KEYPOINTS)}
 _KP_INDEX = {name: i for i, name in enumerate(KEYPOINTS)}
 
+GEOMETRY_BLOCK = 256  # track rows per cached geometry block
+_CACHE_SIZE = 8  # cached evaluations (sub-set, file, fps, window, block)
 _MARGIN = 36.0  # px kept free around the fish (the top strip holds the controls)
 _HIGHLIGHT = QColor("#d84315")
 _AXIS = QColor("#1565c0")
@@ -147,6 +152,7 @@ class FishSketch(QWidget):
         self._entries: list[PoseFileEntry] = []  # ticked, with a frame rate: pose_box item i + 1
         self._cursor: int | None = None
         self._tracks: dict[Path, tuple[tuple, object]] = {}  # path -> (key, PoseTrack), like PreviewEvaluator
+        self._evaluations: dict[tuple, object] = {}  # (sub-set, track key, fps, window, block) -> Evaluation
         self._view: _View | None = None
 
         self.pose_box.currentIndexChanged.connect(self._stale)
@@ -265,10 +271,55 @@ class FishSketch(QWidget):
         self._tracks[path] = (key, track)
         return track
 
+    def _needed_set(self) -> VariableSet:
+        """The pinned rows, the selected row and every row they depend on, in table order. Each column depends only
+        on its dependencies, so these columns evaluate to the same values as in the whole set."""
+        defs = self._variable_set.definitions
+        checks = self._compiled.checks
+        if len(checks) != len(defs):  # the set failed to compile (see set_variable_set): evaluate it whole
+            return self._variable_set
+        rows = self._compiled.rows
+        stack = [c.name for d, c in zip(defs, checks) if d.pinned and c.ok]
+        check = self._check(self._selected)
+        if check is not None and check.ok:
+            stack.append(check.name)
+        wanted: set[str] = set()
+        while stack:
+            name = stack.pop()
+            if name in wanted or name not in rows:
+                continue
+            wanted.add(name)
+            stack.extend(rows[name].deps)
+        keep, taken = [], set()
+        for d, c in zip(defs, checks):
+            if d.pinned:
+                keep.append(d)
+            elif c.ok and c.name in wanted and c.name not in taken:
+                keep.append(d)
+                taken.add(c.name)
+        return VariableSet(tuple(keep))
+
+    def _evaluation(self, track, track_key, fps: float, window, row: int):
+        """(Evaluation, index of ``row`` in its geometry) for the needed rows, with geometry for the block of
+        GEOMETRY_BLOCK track rows holding ``row``; cached."""
+        block = row // GEOMETRY_BLOCK
+        needed = self._needed_set()
+        key = (needed, track_key, fps, window, block)
+        ev = self._evaluations.pop(key, None)
+        if ev is None:
+            frames = np.asarray(track.frames)
+            lo = block * GEOMETRY_BLOCK
+            geometry_frames = tuple(int(f) for f in frames[lo : lo + GEOMETRY_BLOCK])
+            ev = evaluate(needed, track, fps, window, geometry_frames=geometry_frames)
+        self._evaluations[key] = ev  # most recently used last
+        while len(self._evaluations) > _CACHE_SIZE:
+            del self._evaluations[next(iter(self._evaluations))]
+        return ev, row - block * GEOMETRY_BLOCK
+
     def _compute(self) -> _View:
         entry = self._current_entry()
         message = ""
-        track, fps, window, frame = None, _EXAMPLE_FPS, None, None
+        track, fps, window, frame, track_key = None, _EXAMPLE_FPS, None, None, "example"
         if entry is not None:
             label = self.pose_box.currentText()
             try:
@@ -279,18 +330,19 @@ class FishSketch(QWidget):
                 track, message = None, f"Couldn't read {label}: {_first_line(error)}"
             else:
                 fps, window = float(entry.fps), entry.window
+                track_key = self._tracks[Path(entry.path)][0]
                 frames = np.asarray(track.frames)
                 target = int(frames[0]) if self._cursor is None else self._cursor
                 frame = int(frames[int(np.argmin(np.abs(frames - target)))])
         if track is None:
-            track, frame = example_pose(), None
+            track, frame, track_key = example_pose(), None, "example"
         row = 0 if frame is None else int(np.flatnonzero(np.asarray(track.frames) == frame)[0])
-        geometry_frame = int(track.frames[row])
         pose = np.array(track.xy[row], dtype=float)
 
         column = self._column()
+        gi = 0
         try:
-            ev = evaluate(self._variable_set, track, fps, window, geometry_frames=(geometry_frame,))
+            ev, gi = self._evaluation(track, track_key, fps, window, row)
         except Exception as error:  # the sketch must never raise into Qt  # noqa: BLE001
             ev, message = None, message or f"Couldn't evaluate: {_first_line(error)}"
 
@@ -300,7 +352,7 @@ class FishSketch(QWidget):
             axis = next((g for g in vref if g.kind == "vector" and g.label == "v_ref"), None)
             axis = axis or next((g for g in vref if g.kind == "vector"), None)
             if axis is not None:
-                axis_xy = np.array(axis.xy[0], dtype=float)
+                axis_xy = np.array(axis.xy[gi], dtype=float)
         if axis_xy is None:  # v_ref itself doesn't evaluate: the default reference frame
             mid = pose[[_EYE_L, _EYE_R]].mean(axis=0)
             axis_xy = np.stack([pose[_SB], mid])
@@ -312,7 +364,7 @@ class FishSketch(QWidget):
                 if (g.kind, g.label) in seen:
                     continue
                 seen.add((g.kind, g.label))
-                xy = np.array(g.xy[0], dtype=float)
+                xy = np.array(g.xy[gi], dtype=float)
                 if g.kind == "angle":
                     items.append(DrawnItem("angle", xy, g.label, sign=_angle_sign(xy)))
                 elif g.kind == "projection":
