@@ -297,6 +297,10 @@ class _Parser:
 
     def index(self) -> Index:
         tok = self.tok
+        if tok.kind == "-":  # a literal negative index, as in p_t[-1]
+            self.advance()
+            num = self.int_token()
+            return Index(None, -int(num.text), (tok.start, num.end))
         if tok.kind == "NUM" and tok.text.isdigit():
             self.advance()
             return Index(None, int(tok.text), tok.span)

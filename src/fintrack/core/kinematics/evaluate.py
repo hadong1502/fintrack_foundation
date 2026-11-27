@@ -182,6 +182,12 @@ class _Evaluator:
     def keypoint(self, name: str) -> np.ndarray:
         return self.xy[:, _KEYPOINT_INDEX[name]]
 
+    def chain_point(self, k: int) -> np.ndarray:
+        """p_t[k]: the body chain point; p_t[-1] is the head end, p_sb - v_inv."""
+        if k == -1:
+            return self.keypoint("p_sb") - self.store["v_inv"].dir
+        return self.keypoint("p_sb" if k == 0 else f"p_t{k}")
+
     def index(self, idx: Index) -> int:
         return idx.offset if idx.var is None else self.var + idx.offset
 
@@ -192,7 +198,7 @@ class _Evaluator:
             return self.store[node.name]
         k = self.index(node.index)
         if node.name == "p_t":
-            return self.keypoint("p_sb" if k == 0 else f"p_t{k}")
+            return self.chain_point(k)
         return self.store[f"{node.name}_{k}"]
 
     def walk(self, node: Node):
@@ -362,7 +368,7 @@ class _Geometry:
             k = ev.index(node.index)
             if node.name != "p_t":  # a family member
                 return list(self.store[f"{node.name}_{k}"])
-            name = "p_sb" if k == 0 else f"p_t{k}"
+            name = "p_t[-1]" if k == -1 else "p_sb" if k == 0 else f"p_t{k}"
         return [self.item("point", self.col if top else name, self.vals[id(node)])]
 
     def own(self, value, label: str) -> list:

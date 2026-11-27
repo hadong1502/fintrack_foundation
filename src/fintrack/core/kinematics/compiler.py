@@ -48,14 +48,30 @@ class CompiledSet:
     order: list[str]  # clean row names in dependency order (dependencies first)
 
 
-def _refs(node: Node) -> list[tuple[str, tuple[int, int]]]:
-    """Names referenced by a tree, in text order, with the span of each reference."""
+def _head_ref(n: Ref, row: ParsedRow) -> bool:
+    """Whether p_t[...] reaches p_t[-1] (the point p_sb - v_inv) for some member of the row."""
+    idx = n.index
+    if idx is None:
+        return False
+    if idx.var is None:
+        return idx.offset == -1
+    if row.family_range is None or idx.var != row.family_var:
+        return False
+    lo, hi = row.family_range
+    return lo <= -1 - idx.offset <= hi
+
+
+def _refs(node: Node, row: ParsedRow) -> list[tuple[str, tuple[int, int]]]:
+    """Names referenced by a tree, in text order, with the span of each reference. p_t[-1] counts as a
+    reference to v_inv."""
     out: list[tuple[str, tuple[int, int]]] = []
     stack: list[Node] = [node]
     while stack:
         n = stack.pop()
         if isinstance(n, (Ref, RangeRef)):
             out.append((n.name, n.span))
+            if isinstance(n, Ref) and n.name == "p_t" and _head_ref(n, row):
+                out.append(("v_inv", n.span))
         elif isinstance(n, Call):
             stack.extend(n.args)
         elif isinstance(n, BinOp):
@@ -135,7 +151,7 @@ def compile_variable_set(variable_set: VariableSet) -> CompiledSet:
             err_names.add(n)
     err_names -= set(nodes)
 
-    refs = {n: _refs(parsed[i].expr) for n, i in nodes.items()}
+    refs = {n: _refs(parsed[i].expr, parsed[i]) for n, i in nodes.items()}
     deps = {n: list(dict.fromkeys(r for r, _ in rs if r in nodes)) for n, rs in refs.items()}
 
     # Kahn's algorithm: whatever is left over is in a cycle or depends on one.
