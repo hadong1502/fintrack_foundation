@@ -45,7 +45,7 @@ class Definition:
 
     @classmethod
     def from_dict(cls, d: dict) -> Definition:
-        return cls(text=d["text"], pinned=bool(d.get("pinned", False)))
+        return cls(text=d["text"], pinned=d.get("pinned") is True)  # only JSON true pins a row
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ class PoseFileEntry:
             video_id=d.get("video_id"),
             run_date=d.get("run_date"),
             fps=d.get("fps"),
-            ticked=bool(d.get("ticked", False)),
+            ticked=d.get("ticked") is True,
             window=None if window is None else (int(window[0]), int(window[1])),
             likelihood_cutoff=d.get("likelihood_cutoff"),
         )
@@ -149,19 +149,25 @@ class PoseFileEntry:
 
 @dataclass(frozen=True)
 class KinematicsState:
-    """What the project stores for the Kinematics tab."""
+    """What the project stores for the Kinematics tab. ``relocations`` maps a run output's recorded path to where
+    the user pointed fintrack after it moved (run rows are rebuilt from the run history on load)."""
 
     variable_set: VariableSet
     pose_files: tuple[PoseFileEntry, ...] = ()
+    relocations: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict:
-        return {"variable_set": self.variable_set.to_dict(), "pose_files": [e.to_dict() for e in self.pose_files]}
+        d = {"variable_set": self.variable_set.to_dict(), "pose_files": [e.to_dict() for e in self.pose_files]}
+        if self.relocations:
+            d["relocations"] = [[old, new] for old, new in self.relocations]
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> KinematicsState:
         return cls(
             VariableSet.from_dict(d["variable_set"]),
             tuple(PoseFileEntry.from_dict(x) for x in d.get("pose_files", [])),
+            tuple((str(old), str(new)) for old, new in d.get("relocations", [])),
         )
 
 

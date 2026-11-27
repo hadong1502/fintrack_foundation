@@ -68,11 +68,11 @@ def library() -> tuple[LibraryEntry, ...]:
                "Indexed by tail segment: phi_(i+1) = −thesis φ_i for i = 1..8 (opposite sign; thesis φ_i is the joint "
                "at tail i). phi_1 is segment 1 against v_inv (p_t[-1] = p_sb − v_inv) and equals theta_1 and gamma_1."),
         _entry("Cumulative tail angle Φ_i", cumulative_rows,
-               "The total bend of the tail from the body axis out to each tail point, adding up the joint angles.",
+               "The total bend of the tail from the body axis out to each tail point, adding up the inter-segment angles.",
                "The thesis text's Φ_i excludes θ_1 but the thesis code's includes it; fintrack follows the code "
                "(Phi_i = sum(phi[1..i])). Opposite sign: Phi_k = −thesis Φ_k. Equals γ_k up to whole turns."),
         _entry("Total cumulative tail angle Φ_tot", total_rows,
-               "The overall bend of the tail, adding up all the joint angles along it.",
+               "The overall bend of the tail, adding up all the inter-segment angles along it.",
                "Thesis Φ_tot = sum of thesis φ_1..φ_8. Opposite sign: Phi_tot = −thesis Φ_tot."),
         _entry("Tail length L", (_L,),
                "The length of the tail skeleton, from the swim bladder to the tip, in pixels.",

@@ -18,6 +18,20 @@ if TYPE_CHECKING:
     from fintrack.core.project import Project
 
 
+PICKLED_H5 = "This .h5 file stores Python objects; fintrack won't open it for safety."
+
+
+def _refuse_pickled_objects(path: Path) -> None:
+    """Raise PoseFileError when the HDF5 file holds pickled Python objects (VLArray nodes of ObjectAtom), which
+    pandas would unpickle, running code from the file. Pose tables (DLC files, fintrack outputs) hold none."""
+    import tables
+
+    with tables.open_file(str(path), mode="r") as h5:
+        for node in h5.walk_nodes("/"):
+            if isinstance(node, tables.VLArray) and isinstance(node.atom, tables.ObjectAtom):
+                raise PoseFileError(PICKLED_H5)
+
+
 def _read_table(path: Path):
     import pandas as pd
 
@@ -28,6 +42,7 @@ def _read_table(path: Path):
             if len(head) > 1 and head[1] == "individuals":
                 raise PoseFileError(f"{path.name}: multi-animal files are not supported")
             return pd.read_csv(path, header=[0, 1, 2], index_col=0)
+        _refuse_pickled_objects(path)
         return pd.read_hdf(path)
     except PoseFileError:
         raise
@@ -77,8 +92,41 @@ def _json_fps(path: Path) -> float | None:
         return None
 
 
+def _json_unreadable(path: Path) -> bool:
+    """Whether the json exists but can't be read as a JSON object (then fps is asked, never guessed)."""
+    if not path.is_file():
+        return False
+    try:
+        return not isinstance(json.loads(path.read_text(encoding="utf-8")), dict)
+    except (OSError, ValueError):
+        return True
+
+
+def _stem_matches(name: str, stem: str) -> bool:
+    """Whether a pose-file name starts with a whole video stem: the next character ends the stem (not a letter or
+    digit, so fish10_dlc.h5 doesn't match fish1), or DeepLabCut's "DLC" scorer follows directly."""
+    if not stem or not name.startswith(stem):
+        return False
+    rest = name[len(stem):]
+    return rest == "" or not rest[0].isalnum() or rest.startswith("DLC")
+
+
+def _video_fps(path: Path, project: Project) -> float | None:
+    """fps of the project video with the exact stem, else the one with the longest whole-stem prefix."""
+    videos = [v for v in project.videos() if v.fps > 0]
+    exact = [v for v in videos if v.path.stem == path.stem]
+    if exact:
+        return float(exact[0].fps)
+    best = None
+    for v in videos:
+        stem = v.path.stem
+        if _stem_matches(path.name, stem) and (best is None or len(stem) > len(best[0])):
+            best = (stem, float(v.fps))
+    return best[1] if best else None
+
+
 def pose_file_fps(path: str | os.PathLike, project: Project | None = None) -> float | None:
-    """fps from the json beside a fintrack output, else from the project video whose stem prefixes the file name."""
+    """fps from the json beside a fintrack output, else from the project video whose stem matches the file name."""
     path = Path(path)
     sidecar = path.with_suffix(".json")
     if sidecar.is_file():
@@ -86,13 +134,7 @@ def pose_file_fps(path: str | os.PathLike, project: Project | None = None) -> fl
         if fps is not None:
             return fps
     if project is not None:
-        best = None
-        for v in project.videos():
-            stem = v.path.stem
-            if stem and path.name.startswith(stem) and v.fps > 0 and (best is None or len(stem) > len(best[0])):
-                best = (stem, float(v.fps))
-        if best:
-            return best[1]
+        return _video_fps(path, project)
     return None
 
 
@@ -116,14 +158,17 @@ def discover_pose_files(project: Project) -> list[PoseFileEntry]:
         k = _key(video.path)
         for run, outs, index, ok in resolved:
             if k in ok and k in index:
-                h5 = outs[index[k]]["h5"]
+                h5, sidecar = outs[index[k]]["h5"], outs[index[k]]["json"]
+                fps = _json_fps(sidecar)
+                if fps is None and not _json_unreadable(sidecar) and video.fps > 0:
+                    fps = float(video.fps)  # the run's json is gone or has no fps: the run's own video
                 entries.append(
                     PoseFileEntry(
                         path=h5,
                         source="run",
                         video_id=video.video_id,
                         run_date=run.get("date"),
-                        fps=_json_fps(outs[index[k]]["json"]),
+                        fps=fps,
                     )
                 )
     return entries
