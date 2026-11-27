@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fintrack.core.errors import FintrackError
 from fintrack.core.kinematics import (
     Definition,
     KinematicsError,
@@ -67,6 +68,7 @@ class VariableTable(QWidget):
         self.ask_open_path: Callable[[], Path | None] = self._dialog_open_path
         self._pinned: list[bool] = []
         self._compiled: CompiledSet | None = None
+        self._row_checks: list = []  # latest RowCheck per row (None for a row not yet checked), aligned with rows
         self._building = False
         self._last_selected_name: str | None = None
 
@@ -152,11 +154,10 @@ class VariableTable(QWidget):
 
     def add_row(self, text: str = "") -> int:
         defs = self.variable_set().definitions + (Definition(text),)
-        self._rebuild(defs)
+        self._rebuild(defs, self._row_checks + [None])
         row = len(defs) - 1
         self.select_row(row)
-        if text:
-            self._schedule_check(row)
+        self._schedule_check(row)
         return row
 
     def delete_row(self, row: int) -> bool:
@@ -164,7 +165,9 @@ class VariableTable(QWidget):
             return False
         defs = list(self.variable_set().definitions)
         del defs[row]
-        self._rebuild(defs)
+        checks = list(self._row_checks)
+        del checks[row]
+        self._rebuild(defs, checks)
         self._select_after_edit(min(row, len(defs) - 1))
         self._timer.start(self.CHECK_DELAY_MS)
         return True
@@ -177,7 +180,9 @@ class VariableTable(QWidget):
             return False
         defs = list(self.variable_set().definitions)
         defs[row], defs[target] = defs[target], defs[row]
-        self._rebuild(defs)
+        checks = list(self._row_checks)
+        checks[row], checks[target] = checks[target], checks[row]
+        self._rebuild(defs, checks)
         self._select_after_edit(target)
         self._timer.start(self.CHECK_DELAY_MS)
         return True
@@ -191,9 +196,9 @@ class VariableTable(QWidget):
 
     def selected_name(self) -> str | None:
         row = self.selected_row()
-        if row is None or self._compiled is None or row >= len(self._compiled.checks):
+        if row is None or row >= len(self._row_checks) or self._row_checks[row] is None:
             return None
-        return self._compiled.checks[row].name
+        return self._row_checks[row].name
 
     # ----- checking
     def check_now(self) -> None:
@@ -201,9 +206,13 @@ class VariableTable(QWidget):
         variable_set = self.variable_set()
         compiled = compile_variable_set(variable_set)
         self._compiled = compiled
+        self._row_checks = list(compiled.checks)
         for row, check in enumerate(compiled.checks):
             self._show_check(row, check)
-        self.project.set_kinematics_state(replace(self.project.kinematics_state(), variable_set=variable_set))
+        try:
+            self.project.set_kinematics_state(replace(self.project.kinematics_state(), variable_set=variable_set))
+        except (OSError, FintrackError) as e:
+            self.error_label.setText(f"Couldn't save the project: {e}")
         self._emit_selection_if_changed()
         self.variableSetChanged.emit(compiled)
 
@@ -304,7 +313,7 @@ class VariableTable(QWidget):
     def _edit(self, row: int) -> QLineEdit:
         return self.table.cellWidget(row, _COL_DEF)
 
-    def _rebuild(self, definitions) -> None:
+    def _rebuild(self, definitions, checks=None) -> None:
         self._building = True
         try:
             self.table.clearContents()
@@ -325,6 +334,10 @@ class VariableTable(QWidget):
                     self.table.setItem(row, col, item)
         finally:
             self._building = False
+        self._row_checks = list(checks) if checks is not None else [None] * len(definitions)
+        for row, check in enumerate(self._row_checks):
+            if check is not None:
+                self._show_check(row, check)
         self._update_buttons()
 
     def _row_of(self, edit: QObject) -> int:
