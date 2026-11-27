@@ -38,6 +38,8 @@ class KinematicsTab(QWidget):
         self.preview_message.setWordWrap(True)
         self.export_button = QPushButton("Export")
         self.export_message = QLabel()
+        self.export_message.setWordWrap(True)
+        self.export_message.setMaximumWidth(220)
         self.choose_export_folder: Callable[[str], str | None] = _ask_export_folder
 
         top = QSplitter(Qt.Horizontal)
@@ -52,7 +54,11 @@ class KinematicsTab(QWidget):
         plot_column.addWidget(self.preview_message, 0)
         bottom = QHBoxLayout()
         bottom.addLayout(plot_column, 1)
-        bottom.addWidget(self.export_button, 0, Qt.AlignBottom)
+        export_column = QVBoxLayout()
+        export_column.addStretch(1)
+        export_column.addWidget(self.export_message)
+        export_column.addWidget(self.export_button)
+        bottom.addLayout(export_column, 0)
         bottom_widget = QWidget()
         bottom_widget.setLayout(bottom)
 
