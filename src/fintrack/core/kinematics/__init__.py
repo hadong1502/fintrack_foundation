@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 from fintrack.core.kinematics.checker import CompiledRow, Symbol
-from fintrack.core.kinematics.compiler import CompiledSet, compile_variable_set
+from fintrack.core.kinematics.compiler import (
+    CompiledSet,
+    check_variable_set,
+    compile_variable_set,
+    load_variable_set,
+    save_variable_set,
+)
 from fintrack.core.kinematics.language import FormulaError
 from fintrack.core.kinematics.stubs import (
-    check_variable_set,
     discover_pose_files,
     evaluate,
     example_pose,
     export_kinematics,
     library,
-    load_variable_set,
     pose_file_fps,
     read_pose_file,
-    save_variable_set,
 )
 from fintrack.core.kinematics.types import (
     KEYPOINT_NAMES,
