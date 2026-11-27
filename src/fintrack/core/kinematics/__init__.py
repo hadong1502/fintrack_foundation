@@ -13,7 +13,7 @@ from fintrack.core.kinematics.compiler import (
 from fintrack.core.kinematics.language import FormulaError
 from fintrack.core.kinematics.evaluate import evaluate, example_pose
 from fintrack.core.kinematics.export import export_kinematics
-from fintrack.core.kinematics.stubs import library
+from fintrack.core.kinematics.library import library
 from fintrack.core.kinematics.pose_files import discover_pose_files, pose_file_fps, read_pose_file
 from fintrack.core.kinematics.types import (
     KEYPOINT_NAMES,

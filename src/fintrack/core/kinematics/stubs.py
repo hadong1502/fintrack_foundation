@@ -21,6 +21,3 @@ if TYPE_CHECKING:
 def _stub(name: str, ticket: int):
     raise NotImplementedError(f"{name} is implemented by ticket #{ticket} of spec #16")
 
-
-def library() -> tuple[LibraryEntry, ...]:
-    _stub("library", 23)
