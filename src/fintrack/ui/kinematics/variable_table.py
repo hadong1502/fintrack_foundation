@@ -168,14 +168,15 @@ class VariableTable(QWidget):
 
     def add_library_entries(self, entries) -> list[str]:
         defs = list(self.variable_set().definitions)
-        defined = {n for n in (self._name_of(d.text) for d in defs) if n is not None}
+        pre_existing = {n for n in (self._name_of(d.text) for d in defs) if n is not None}
+        defined = set(pre_existing)
         skipped: list[str] = []
         added = 0
         for entry in entries:
             for d in entry.definitions:
                 name = self._name_of(d.text)
                 if name in defined:
-                    if name not in skipped:
+                    if name in pre_existing and name not in skipped:
                         skipped.append(name)
                     continue
                 defined.add(name)
@@ -299,6 +300,7 @@ class VariableTable(QWidget):
         edit.setSelection(start, max(end - start, 0))
 
     def _schedule_check(self, row: int) -> None:
+        self.library_message.setText("")
         self.table.item(row, _COL_STATUS).setText("…")
         self.table.item(row, _COL_STATUS).setToolTip("")
         self.table.item(row, _COL_TYPE).setText("")
@@ -328,11 +330,13 @@ class VariableTable(QWidget):
 
     def _dialog_choose_library_entries(self, entries):
         dialog = LibraryDialog(entries, self)
-        return dialog.chosen() if dialog.exec() == LibraryDialog.Accepted else None
+        try:
+            return dialog.chosen() if dialog.exec() == LibraryDialog.Accepted else None
+        finally:
+            dialog.deleteLater()
 
     def _library_clicked(self) -> None:
         chosen = self.choose_library_entries(library())
-        self.library_message.setText("")
         if chosen is None:
             return
         skipped = self.add_library_entries(chosen)
@@ -362,6 +366,7 @@ class VariableTable(QWidget):
         return self.table.cellWidget(row, _COL_DEF)
 
     def _rebuild(self, definitions, checks=None) -> None:
+        self.library_message.setText("")
         self._building = True
         try:
             self.table.clearContents()
