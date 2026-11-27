@@ -6,6 +6,8 @@ DeepLabCut model (zf_foundation shuffle 4):
 - **Annotate**: load videos, adjust brightness/contrast for visibility, demo the model on single frames, run it on
   many videos and save the results.
 - **Fine-tune**: add unseen videos, choose and label frames, review the labels, fine-tune the model.
+- **Kinematics**: turn pose files into tail angles, lateral positions and velocities with simple formulas, and
+  export them as CSV.
 
 Status: in development.
 
@@ -113,6 +115,131 @@ labels make up about a third of each epoch (each repeat is randomly transformed,
 summary shows the repeat factor (e.g. "new labels x22") and the longer time estimate. Held-out frames are never
 repeated. Not available with "New labels only". The new model's record notes the setting (`weight_new_labels`,
 `repeat_new`).
+
+## Kinematics
+
+The **Kinematics** tab (the last tab) computes variables such as tail angles from pose files. Pose files are on the
+left, the fish sketch in the middle, the variable table on the right, and the trace plot and **Export** along the
+bottom. Your variable set and pose-file list are saved with the project automatically.
+
+### Pose files
+
+- Every project video with a successful annotation run is listed, using its `<video>_fintrack.h5`. The latest run is
+  used by default; the dropdown on the row picks an older run of the same video.
+- **Add pose file…** adds a DeepLabCut single-animal `.h5` or `.csv` made outside fintrack (it must have all 12
+  keypoints). Its frame rate comes from a matching fintrack `.json` or project video; otherwise fintrack asks once and
+  remembers it. **Remove** takes an added file off the list without deleting it from disk.
+- Tick the files to preview and export. **Window** sets an optional start and end frame (inclusive); summaries cover
+  only that window. Without it the whole recording is used.
+- **Cut-off** (added files only, off by default) treats points below that likelihood as missing. Points from
+  annotation runs are used as they are, including gap-filled points (likelihood 0.0).
+- A moved or deleted file shows as **missing**; **Relocate** points fintrack at its new place.
+
+### Reference frame and keypoints
+
+Keypoints are named as in the thesis: `p_eyeL`, `p_eyeR`, `p_sb` (swim bladder) and `p_t1` … `p_t9` (tail, tip
+last). The three pinned rows at the top define the reference frame; you can edit them but not delete them:
+
+| Row | Default | Meaning |
+|---|---|---|
+| `origin` | `p_sb` | the swim bladder |
+| `v_ref` | `mid(p_eyeL, p_eyeR) - p_sb` | body axis, from the swim bladder toward the eyes |
+| `v_inv` | `-v_ref` | body axis pointing toward the tail |
+
+In family rows, `p_t[i]` is tail point i, `p_t[0]` is the swim bladder (`p_sb`) and `p_t[-1]` is `p_sb - v_inv`, the
+head end of the body chain (the eye midpoint with the default frame).
+
+### Formulas
+
+Each row is `name = formula`. Names use letters, digits and underscores, start with a letter, and must not clash with
+keypoints, functions or other rows. A row may use any other row, in any order; circular definitions are reported. A
+**family** defines several members in one row with `for i = a..b`, using `[i]`, `[i-1]` and `[i+1]`; members are
+used as `theta[6]` and exported as `theta_6`. Examples:
+
+```formulas
+theta[i] = angle(v_inv, p_t[i] - p_sb) for i = 1..9
+gamma[i] = angle(v_inv, p_t[i] - p_t[i-1]) for i = 1..9
+side9 = lateral(p_t9, v_inv)
+theta_mid = mean(theta[4..6])
+dtheta6 = vel(smooth(theta[6], 5))
+peak6 = tmax(theta[6])
+```
+
+Every value is a **point**, a **vector** or a **number** (an angle is a number in degrees; a **summary** is one
+number per file). Point − point gives a vector, point + vector a point, vector × number a vector; point + point is an
+error (use `mid`). A vector remembers its start: `p - q` starts at `q`. Formulas are checked as you type: each row
+shows ✓ or the error in plain words, its type and its unit. Rows with errors are skipped in the preview and block
+Export. Formulas are read by fintrack's own parser and never run as code, so loading a labmate's file is safe.
+
+Functions (u, v vectors; p, q, a points; x a number):
+
+| Function | Returns |
+|---|---|
+| `angle(u, v)` | signed angle from u to v, degrees in (−180, 180] |
+| `mid(a, b, …)` | midpoint of two or more points |
+| `dist(p, q)` | distance between two points (px) |
+| `dist(p, v)` | distance from p to the axis along v through v's start (px, no sign) |
+| `lateral(p, v)` | the same distance with a sign: + on the counter-clockwise side of v |
+| `along(p, v)` | how far p lies along v's axis, from v's start (px) |
+| `at(v, a)` | v moved to start at point a |
+| `len(v)` | length of v (px) |
+| `dot(u, v)` | dot product (px²) |
+| `cross(u, v)` | cross product, + when v is counter-clockwise from u (px²) |
+| `perp(v)` | v turned 90° counter-clockwise |
+| `unit(v)` | v scaled to length 1 |
+| `abs(x)` | absolute value |
+| `rad(x)` | degrees to radians (deg/s to rad/s) |
+| `smooth(x, n)` | centred rolling mean over n frames (default 5), skipping empty frames |
+| `vel(x)` | rate of change per second, using the file's frame rate (deg/s or px/s) |
+| `unwrap(x)` | an angle trace without the jumps at ±180° |
+| `sum(f[a..b])` | per-frame sum of family members a to b (or `sum(x, y, …)` of numbers) |
+| `mean(f[a..b])` | per-frame mean of family members a to b (or `mean(x, y, …)`) |
+| `tmax(x)` | summary: largest value in the frame window |
+| `tmin(x)` | summary: smallest value in the window |
+| `tmean(x)` | summary: mean over the window |
+| `tabsmax(x)` | summary: the value farthest from zero in the window, sign kept |
+| `tvalue(x, frame)` | summary: the value at that frame number (empty if outside the window) |
+
+`+ - * /` work as usual. `smooth` and `vel` unwrap angles first, and the plot shows angles unwrapped. A frame where a
+needed keypoint is missing gives an **empty** value (never 0) for every variable that uses it; summaries skip empty
+frames.
+
+### Sign convention
+
+Angles are in degrees, **counter-clockwise on screen positive** (fintrack accounts for image y pointing down);
+`lateral` and `cross` follow the same rule. This is the **opposite** sign to the thesis's published values: compare
+`theta_i` with −θ_i of the thesis. The inter-segment angle is indexed by tail segment, one higher than the thesis's
+joint index: thesis φ_i = −`phi_(i+1)`, and `phi_1` is the first segment measured against the body axis (via
+`p_t[-1]`). Velocities are in deg/s (the thesis code used rad/s), distances in px, time in ms. Each export's `.json`
+states the sign convention.
+
+### Sketch, trace plot and library
+
+- **Sketch**: a drawn fish highlights what the selected row uses: points as dots, vectors as arrows, angles as arcs,
+  perpendicular distances as dashed lines. The dropdown switches from the example pose to a ticked file at the trace
+  cursor, turned so the swim bladder is in the centre and `v_ref` points up; **Member** picks the family member shown.
+- **Trace plot**: the selected row over time for every ticked file (family members in distinct colours), with the
+  frame window marked. The x axis is in frames or ms; moving the cursor moves the sketch. A summary shows as one number
+  per file.
+- **From library…** adds the lab's thesis variables as ordinary, editable rows: segmented tail angle `theta`, local
+  segment angle `gamma`, inter-segment angle `phi` and cumulative angle `Phi` (each for i = 1..9), `Phi_tot`, tail
+  length `L`, lateral tail position `D` (= `lateral(p_t[i], v_inv) / L`), mid-tail (tail4–6) and distal-tail (tail7–9)
+  means, and angular velocities `vel(smooth(x, 5))`. Each entry shows how it maps to the thesis numbering and sign.
+
+### Export and variable-set files
+
+**Export** asks for a folder (the default output folder is suggested) and writes, for each ticked file:
+
+- `<stem>_kinematics.csv`: columns `frame`, `time_ms`, `in_window` (1 inside the frame window, 0 outside) and one
+  column per variable (family members as `name_i`).
+- `<stem>_kinematics.json`: the formulas, reference frame, source pose file, fps, frame window, likelihood cut-off,
+  units, sign convention and app version, so every number can be reproduced.
+
+plus one `kinematics_summary.csv` with a row per file and a column per summary variable. Export is refused, with the
+reason, while any row has an error. Old files are replaced only after all new ones are written.
+
+**Save** and **Load** under the table write and read a `.fintrack-vars` file, to reuse a variable set in other
+projects or share it. Rows this version doesn't understand load with their error shown.
 
 ## Tests
 
