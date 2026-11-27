@@ -179,18 +179,26 @@ class _Parser:
 
     def expr(self) -> Node:
         node = self.term()
+        links = 0
         while self.tok.kind in ("+", "-"):
-            op = self.advance().kind
+            op_tok = self.advance()
+            self.enter(op_tok)  # each link of a left-leaning chain is one level of the tree
+            links += 1
             right = self.term()
-            node = BinOp(op, node, right, (node.span[0], right.span[1]))
+            node = BinOp(op_tok.kind, node, right, (node.span[0], right.span[1]))
+        self.depth -= links
         return node
 
     def term(self) -> Node:
         node = self.unary()
+        links = 0
         while self.tok.kind in ("*", "/"):
-            op = self.advance().kind
+            op_tok = self.advance()
+            self.enter(op_tok)  # each link of a left-leaning chain is one level of the tree
+            links += 1
             right = self.unary()
-            node = BinOp(op, node, right, (node.span[0], right.span[1]))
+            node = BinOp(op_tok.kind, node, right, (node.span[0], right.span[1]))
+        self.depth -= links
         return node
 
     def unary(self) -> Node:

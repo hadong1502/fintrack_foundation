@@ -53,3 +53,33 @@ def test_range_outside_call_argument_is_rejected():
 def test_unclosed_call_parenthesis():
     err = _error("x = f(1, 2")
     assert (err.message, err.span) == ("This '(' is never closed.", (5, 6))
+
+
+def test_long_operator_chain_is_too_deep_at_the_51st_level():
+    err = _error("x = " + "+".join(["1"] * 60))
+    # operator k sits at offset 3 + 2k; the 51st level is operator 51
+    assert (err.message, err.span) == (DEEP, (105, 106))
+
+
+def test_997_character_operator_chain_raises_formula_error_not_recursion_error():
+    assert _error("x=1" + "+1" * 497).message == DEEP
+
+
+def test_chain_of_40_terms_parses_and_is_safe_to_compare_and_print():
+    row = parse_definition("x = " + "+".join(["1"] * 40))
+    assert row == parse_definition(row.text)
+    assert repr(row)
+
+
+def test_mixed_multiplicative_chain_counts_towards_depth():
+    err = _error("x = " + "*".join(["2"] * 60))
+    assert (err.message, err.span) == (DEEP, (105, 106))
+
+
+def test_bracket_at_depth_51_is_too_deep():
+    err = _error("x = " + "(" * 50 + "a[1]" + ")" * 50)
+    assert (err.message, err.span) == (DEEP, (4 + 50 + 1, 4 + 50 + 2))
+
+
+def test_bracket_at_depth_50_parses():
+    assert parse_definition("x = " + "(" * 49 + "a[1]" + ")" * 49).expr.name == "a"
