@@ -110,8 +110,10 @@ def _mid(*pts: np.ndarray) -> np.ndarray:
 
 
 def _reduce(f: Callable[..., np.ndarray], values: Sequence):
-    """sum or mean over the members, per frame; a missing member makes the frame missing."""
-    return _scalar_or_array(f(np.stack([np.asarray(v, dtype=float) for v in values]), axis=0))
+    """sum or mean over the members, per frame; a missing member makes the frame missing. The result is a float
+    only when every member is a float; otherwise floats are broadcast against the per-frame arrays."""
+    arrs = np.broadcast_arrays(*[np.asarray(v, dtype=float) for v in values])
+    return _scalar_or_array(f(np.stack(arrs), axis=0))
 
 
 # Plain functions: name -> callable on evaluated arguments. Task 2 adds the time functions and summaries here.
@@ -182,7 +184,7 @@ class _Evaluator:
     def geometric(self, op: str, a, b):
         if _is_point(a):
             if isinstance(b, Vec):  # p + v is a point
-                return a + b.dir
+                return a + b.dir if op == "+" else a - b.dir
             return Vec(a - b, b)  # p - q starts at q
         if isinstance(a, Vec) and isinstance(b, Vec):  # u +- v starts at u's start
             return Vec(a.dir + b.dir if op == "+" else a.dir - b.dir, a.start)

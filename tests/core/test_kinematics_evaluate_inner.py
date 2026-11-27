@@ -34,3 +34,14 @@ def test_short_tracks_do_not_warn_or_raise():
         for T in (0, 1):
             ev = evaluate(vs("a = angle(v_inv, p_t[3] - p_sb)", "m = mean(a, a)"), straight_fish(T), 100.0)
             assert ev.traces["a"].shape == (T,)
+
+
+def test_point_minus_vector_moves_against_the_vector():
+    ev = evaluate(vs("d = dist(p_t6 - v_inv, p_sb)"), straight_fish(), 100.0)
+    assert np.allclose(ev.traces["d"], 40.0)
+
+
+def test_sum_and_mean_mix_constants_and_per_frame_values():
+    ev = evaluate(vs("r = len(v_ref) / len(v_inv)", "k = 2", "m = mean(r, 1)", "s = sum(k, r)"), straight_fish(), 100.0)
+    assert np.array_equal(ev.traces["m"], np.full(5, 1.0))
+    assert np.array_equal(ev.traces["s"], np.full(5, 3.0))
