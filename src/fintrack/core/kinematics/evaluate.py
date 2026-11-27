@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
+import pandas as pd
 
 from fintrack.core.kinematics.compiler import compile_variable_set
 from fintrack.core.kinematics.language import BinOp, Call, Index, Neg, Node, Num, RangeRef, Ref
@@ -132,15 +133,43 @@ _FUNCTIONS: dict[str, Callable] = {
     "abs": np.abs,
     "rad": np.radians,
 }
-_NOT_YET = frozenset({"smooth", "vel", "unwrap", "tmax", "tmin", "tmean", "tabsmax", "tvalue"})
+_TIME_FUNCTIONS = frozenset({"smooth", "vel", "unwrap", "tmax", "tmin", "tmean", "tabsmax", "tvalue"})
+
+
+def _unwrap(a: np.ndarray) -> np.ndarray:
+    """Unwrap degrees over the finite values in order; missing frames stay missing."""
+    out = np.array(a, dtype=float)
+    ok = np.isfinite(out)
+    if ok.sum() > 1:
+        out[ok] = np.unwrap(out[ok], period=360.0)
+    return out
+
+
+def _wrap(a: np.ndarray) -> np.ndarray:
+    """Wrap degrees into (-180, 180]."""
+    w = np.mod(a, 360.0)
+    return np.where(w > 180.0, w - 360.0, w)
+
+
+def _rolling_mean(a: np.ndarray, n: int) -> np.ndarray:
+    """Centred rolling mean over n frames ignoring missing values; a window with no data stays missing."""
+    if a.shape[0] == 0:
+        return a.copy()
+    return pd.DataFrame(a.reshape(a.shape[0], -1)).rolling(n, center=True, min_periods=1).mean().to_numpy().reshape(a.shape)
 
 
 class _Evaluator:
-    def __init__(self, track: PoseTrack, store: dict):
+    def __init__(self, track: PoseTrack, store: dict, fps: float, window: tuple[int, int] | None):
         self.xy = np.asarray(track.xy, dtype=float)
         self.T = self.xy.shape[0]
         self.store = store  # column name -> value, for everything evaluated so far
         self.var: int | None = None  # value of the family variable while walking a family member
+        self.frames = np.asarray(track.frames)
+        self.fps = fps
+        self.in_window = np.ones(self.T, dtype=bool) if window is None else (
+            (self.frames >= window[0]) & (self.frames <= window[1])
+        )
+        self.node_types: dict = {}  # checked (type, unit) of every node of the row being walked
 
     def keypoint(self, name: str) -> np.ndarray:
         return self.xy[:, _KEYPOINT_INDEX[name]]
@@ -201,9 +230,55 @@ class _Evaluator:
             else:
                 values = [self.walk(a) for a in node.args]
             return _reduce(np.sum if f == "sum" else np.mean, values)
-        if f in _NOT_YET:
-            raise NotImplementedError(f"{f} is implemented by ticket #21 task 2")
+        if f in _TIME_FUNCTIONS:
+            return self.time_function(node)
         return _FUNCTIONS[f](*[self.walk(a) for a in node.args])
+
+    def is_angle(self, node: Node) -> bool:
+        return self.node_types[node][0] is ValueType.ANGLE
+
+    def series(self, v) -> np.ndarray:
+        return np.broadcast_to(np.asarray(v, dtype=float), (self.T,))
+
+    def time_function(self, node: Call):
+        f, args = node.func, node.args
+        x = self.walk(args[0])
+        if f == "smooth":
+            n = int(args[1].value) if len(args) == 2 else 5
+            if isinstance(x, Vec):
+                return Vec(_rolling_mean(x.dir, n), _rolling_mean(x.start, n))
+            if _is_point(x):
+                return _rolling_mean(x, n)
+            x = self.series(x)
+            if self.is_angle(args[0]):
+                return _wrap(_rolling_mean(_unwrap(x), n))
+            return _rolling_mean(x, n)
+        if f == "unwrap":
+            return _unwrap(self.series(x))
+        if f == "vel":
+            x = self.series(x)
+            if self.is_angle(args[0]):
+                x = _unwrap(x)
+            if self.T < 2:
+                return np.full(self.T, np.nan)
+            return np.gradient(x, self.frames.astype(float)) * self.fps
+        return self.summary(f, self.series(x), args)
+
+    def summary(self, f: str, x: np.ndarray, args) -> float:
+        if f == "tvalue":
+            hit = self.in_window & (self.frames == int(args[1].value))
+            return float(x[hit][0]) if hit.any() else math.nan
+        vals = x[self.in_window]
+        vals = vals[np.isfinite(vals)]
+        if vals.size == 0:
+            return math.nan
+        if f == "tmax":
+            return float(vals.max())
+        if f == "tmin":
+            return float(vals.min())
+        if f == "tmean":
+            return float(vals.mean())
+        return float(vals[np.argmax(np.abs(vals))])  # tabsmax: signed, first on a tie
 
 
 def evaluate(
@@ -227,10 +302,11 @@ def evaluate(
 
     compiled = compile_variable_set(variable_set)
     store: dict = {}
-    ev = _Evaluator(track, store)
+    ev = _Evaluator(track, store, float(fps), window)
     with np.errstate(all="ignore"):
         for name in compiled.order:
             row = compiled.rows[name]
+            ev.node_types = row.node_types
             for m in row.members or (None,):
                 ev.var = m
                 store[name if m is None else f"{name}_{m}"] = ev.walk(row.parsed.expr)

@@ -45,3 +45,17 @@ def test_sum_and_mean_mix_constants_and_per_frame_values():
     ev = evaluate(vs("r = len(v_ref) / len(v_inv)", "k = 2", "m = mean(r, 1)", "s = sum(k, r)"), straight_fish(), 100.0)
     assert np.array_equal(ev.traces["m"], np.full(5, 1.0))
     assert np.array_equal(ev.traces["s"], np.full(5, 3.0))
+
+
+def test_smooth_of_points_and_vectors_smooths_each_coordinate():
+    ev = evaluate(vs("s = len(smooth(p_t6 - p_sb, 3))", "m = len(p_t6 - p_sb)"), straight_fish(), 100.0)
+    assert np.allclose(ev.traces["s"], ev.traces["m"])  # a constant track is unchanged by smoothing
+
+
+def test_tabsmax_keeps_sign_and_first_on_tie():
+    from kinematics_eval_helpers import ramp_track
+
+    ev = evaluate(vs("x = along(p_t6, v_inv)", "pk = tabsmax(x - 60)"), ramp_track(np.array([3.0, -3.0, 1.0])), 100.0)
+    assert ev.summaries["pk"] == 3.0
+    ev = evaluate(vs("x = along(p_t6, v_inv)", "pk = tabsmax(x - 60)"), ramp_track(np.array([1.0, -3.0, 3.0])), 100.0)
+    assert ev.summaries["pk"] == -3.0
