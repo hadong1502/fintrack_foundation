@@ -15,7 +15,7 @@ import fintrack
 from fintrack.core.kinematics import KinematicsError, PoseFileEntry, evaluate, export_kinematics
 
 FPS = 800.0
-M = "m = tmax(theta_6)"
+M = "m = tmax(theta[6])"
 SET = vs("k = 2 * 3", FAMILY, M)
 DEFAULT_TEXTS = {
     "origin": "origin = p_sb",
