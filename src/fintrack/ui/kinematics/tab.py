@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget
 
 from fintrack.core.kinematics import KinematicsError, check_variable_set, evaluate, export_kinematics, read_pose_file
 from fintrack.ui.kinematics.files_panel import PoseFilesPanel
@@ -22,6 +22,17 @@ if TYPE_CHECKING:
 
 def _ask_export_folder(suggested: str) -> str | None:
     return QFileDialog.getExistingDirectory(None, "Export kinematics to", suggested) or None
+
+
+def _scrolled(widget: QWidget, min_width: int = 160, min_height: int = 120) -> QScrollArea:
+    """The widget in a scroll area that follows its width (so wrapping content re-flows) and only scrolls once the
+    region is below a minimum size."""
+    widget.setMinimumSize(max(widget.minimumSize().width(), min_width), max(widget.minimumSize().height(), min_height))
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QScrollArea.NoFrame)
+    area.setWidget(widget)
+    return area
 
 
 class KinematicsTab(QWidget):
@@ -47,9 +58,9 @@ class KinematicsTab(QWidget):
         self.choose_export_folder: Callable[[str], str | None] = _ask_export_folder
 
         top = QSplitter(Qt.Horizontal)
-        top.addWidget(self.files_panel)
-        top.addWidget(self.sketch)
-        top.addWidget(self.table)
+        top.addWidget(_scrolled(self.files_panel))
+        top.addWidget(_scrolled(self.sketch))
+        top.addWidget(_scrolled(self.table))
         top.setSizes([250, 400, 450])
 
         plot_column = QVBoxLayout()
@@ -65,10 +76,11 @@ class KinematicsTab(QWidget):
         bottom.addLayout(export_column, 0)
         bottom_widget = QWidget()
         bottom_widget.setLayout(bottom)
+        bottom_area = _scrolled(bottom_widget, min_width=300, min_height=160)
 
         outer = QSplitter(Qt.Vertical)
         outer.addWidget(top)
-        outer.addWidget(bottom_widget)
+        outer.addWidget(bottom_area)
         outer.setSizes([450, 300])
         layout = QVBoxLayout(self)
         layout.addWidget(self.state_message)
