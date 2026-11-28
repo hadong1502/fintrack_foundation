@@ -144,3 +144,23 @@ def test_every_control_has_visible_label(qtbot):
     for box in plot.findChildren(QComboBox):
         assert any(l.buddy() is box for l in plot.findChildren(QLabel)), box
     assert plot.save_button.text() == "Save plot…"
+
+
+def test_saved_svg_contains_every_legend_label_and_screen_has_no_extra_legend(qtbot, tmp_path):
+    plot = _plot(qtbot, files=(eA, eB))
+    target = tmp_path / "t.svg"
+    plot.choose_plot_file = lambda s: str(target)
+    scene_items_before = len(plot.plot_widget.scene().items())
+    plot.save_plot()
+    text = target.read_text(encoding="utf-8")
+    for label in plot.curve_labels():
+        assert label in text, label
+    assert len(plot.plot_widget.scene().items()) == scene_items_before  # legend removed again
+    assert plot.legend_entries() == plot.curve_labels()
+
+
+@pytest.mark.parametrize("ext", [".png", ".pdf"])
+def test_other_formats_still_written_with_legend(qtbot, tmp_path, ext):
+    plot = _plot(qtbot)
+    plot.choose_plot_file = lambda s: str(tmp_path / f"t{ext}")
+    assert Path(plot.save_plot()).stat().st_size > 100

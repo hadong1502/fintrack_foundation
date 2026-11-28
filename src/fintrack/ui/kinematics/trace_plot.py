@@ -250,6 +250,21 @@ class TracePlot(QWidget):
             path = path.with_name(path.name + ".png")
             ext = ".png"
         item = self.plot_widget.getPlotItem()
+        # A legend only for the export (same labels/colours/styles as the side legend); the screen is unchanged.
+        legend = pg.LegendItem(offset=(-10, 10), labelTextColor=self.foreground_color())
+        legend.setParentItem(item.vb)
+        for c in self._curves:
+            legend.addItem(c.item, c.label)
+        try:
+            self._export(item, path, ext)
+        finally:
+            for c in self._curves:
+                legend.removeItem(c.item)
+            if legend.scene() is not None:  # (setParentItem(None) would try to re-anchor and raise)
+                legend.scene().removeItem(legend)
+        return str(path)
+
+    def _export(self, item, path: Path, ext: str) -> None:
         if ext == ".png":
             from pyqtgraph.exporters import ImageExporter
 
@@ -266,7 +281,6 @@ class TracePlot(QWidget):
                     self._svg_to_pdf(svg_path, path)
                 finally:
                     svg_path.unlink(missing_ok=True)
-        return str(path)
 
     def curve_labels(self) -> list[str]:
         return [c.label for c in self._curves]
