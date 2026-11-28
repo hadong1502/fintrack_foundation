@@ -23,6 +23,7 @@ from .video import VIDEO_EXTENSIONS, VideoSource
 
 if TYPE_CHECKING:
     from fintrack.core.annotate import AnnotationSettings
+    from fintrack.core.kinematics import KinematicsState
     from fintrack.core.recipe import AdjustmentRecipe
     from fintrack.core.types import Pose
 
@@ -328,6 +329,62 @@ class Project:
             return settings
         except (TypeError, ValueError, AttributeError):
             return load_settings().default_annotation
+
+    def kinematics_state(self) -> KinematicsState:
+        """The saved Kinematics tab state; the default variable set and no pose files if unset. A corrupt section
+        never raises: unreadable parts fall back to their defaults (see ``kinematics_state_error``)."""
+        return self._read_kinematics_state()[0]
+
+    def kinematics_state_error(self) -> str | None:
+        """A one-line message when the saved Kinematics section was (partly) unreadable, else None."""
+        return self._read_kinematics_state()[1]
+
+    def _read_kinematics_state(self) -> tuple[KinematicsState, str | None]:
+        from fintrack.core.kinematics import KinematicsState, PoseFileEntry, VariableSet
+
+        raw = self._data.get("kinematics")
+        if raw is None:
+            return KinematicsState(VariableSet.default()), None
+        problem = "The Kinematics settings in the project file were partly unreadable; using the defaults for those."
+        if not isinstance(raw, dict):
+            return KinematicsState(VariableSet.default()), problem
+        bad = False
+        try:
+            defs = raw["variable_set"]["definitions"]
+            if not isinstance(defs, list) or not all(isinstance(x, dict) and isinstance(x.get("text"), str)
+                                                     for x in defs):
+                raise TypeError("definitions")
+            variable_set = VariableSet.from_dict(raw["variable_set"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            variable_set, bad = VariableSet.default(), True
+        pose_files = []
+        items = raw.get("pose_files", [])
+        for x in items if isinstance(items, list) else []:
+            try:
+                entry = PoseFileEntry.from_dict(x)
+                numbers_ok = all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
+                                 for v in (entry.fps, entry.likelihood_cutoff))
+                if not (numbers_ok and isinstance(entry.source, str)):
+                    raise TypeError("pose file")
+                pose_files.append(entry)
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+                bad = True
+        bad = bad or not isinstance(items, list)
+        relocations: list[tuple[str, str]] = []
+        pairs = raw.get("relocations", [])
+        for pair in pairs if isinstance(pairs, list) else []:
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) for v in pair):
+                relocations.append((pair[0], pair[1]))
+            else:
+                bad = True
+        bad = bad or not isinstance(pairs, list)
+        state = KinematicsState(variable_set, tuple(pose_files), tuple(relocations))
+        return state, problem if bad else None
+
+    def set_kinematics_state(self, state: KinematicsState) -> None:
+        """Store the Kinematics tab state and save the project file."""
+        self._data["kinematics"] = state.to_dict()
+        self._changed()
 
     def set_annotation_settings(self, settings: AnnotationSettings) -> None:
         """Store the settings and save the project file."""

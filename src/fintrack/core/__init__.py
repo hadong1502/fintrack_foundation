@@ -55,6 +55,31 @@ from fintrack.core.finetune import (
 )
 from fintrack.core.jobs import JobRunner, JobStatus
 from fintrack.core.keypoints import KEYPOINT_COLORS, KEYPOINTS, SKELETON, TAIL_KEYPOINTS
+from fintrack.core.kinematics import (
+    KEYPOINT_NAMES,
+    REFERENCE_FRAME_NAMES,
+    Definition,
+    Evaluation,
+    GeometryItem,
+    KinematicsError,
+    KinematicsState,
+    LibraryEntry,
+    PoseFileEntry,
+    PoseFileError,
+    RowCheck,
+    ValueType,
+    VariableSet,
+    check_variable_set,
+    discover_pose_files,
+    evaluate,
+    example_pose,
+    export_kinematics,
+    library,
+    load_variable_set,
+    pose_file_fps,
+    read_pose_file,
+    save_variable_set,
+)
 from fintrack.core.labels import (
     COLLECTED_DATA,
     TAIL_LENGTH_RANGE,
@@ -129,6 +154,11 @@ __all__ = [
     "FineTuneSettings", "FineTuneResult", "fine_tune", "FineTunePlan", "plan_fine_tune", "heldout_split",
     "mean_pixel_error", "PRESET_EPOCHS", "LEARNING_RATE", "FINAL_LEARNING_RATE", "SECONDS_PER_IMAGE",
     "FIXED_OVERHEAD_S", "SPLIT_SEED",
+    # kinematics (spec #16)
+    "KinematicsError", "PoseFileError", "ValueType", "REFERENCE_FRAME_NAMES", "KEYPOINT_NAMES", "Definition",
+    "VariableSet", "RowCheck", "GeometryItem", "Evaluation", "PoseFileEntry", "KinematicsState", "LibraryEntry",
+    "check_variable_set", "save_variable_set", "load_variable_set", "read_pose_file", "discover_pose_files",
+    "pose_file_fps", "evaluate", "example_pose", "library", "export_kinematics",
     # settings
     "AppSettings", "settings_path", "load_settings", "save_settings",
 ]

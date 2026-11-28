@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import inspect
 
-TAB_TITLES = ["Annotate", "Fine-tune", "Models", "Settings"]
+TAB_TITLES = ["Annotate", "Fine-tune", "Models", "Settings", "Kinematics"]
 
 
 def _main_window_class():

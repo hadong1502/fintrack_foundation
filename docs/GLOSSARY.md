@@ -73,3 +73,53 @@ An option that changes or flags a model's output poses (for example a likelihood
 
 **Tail-chain search**:
 Reading a model's output so that each tail keypoint is placed only near the previous one along the body, which keeps a tail point from jumping to a distant spot.
+
+### Kinematics
+
+**Pose file**:
+A file holding a pose for every frame of one video: the output of an annotation run, or a DeepLabCut single-animal file made elsewhere.
+_Avoid_: labels (a pose file is model output, not labels), tracking data
+
+**Reference frame**:
+The body-centred axes every kinematic variable is measured in: an origin and a reference axis from the swim bladder to the midpoint of the eyes, with its inverse pointing toward the tail. Angles and sides are positive counter-clockwise as seen on screen.
+
+**Kinematic variable**:
+A named quantity computed from a fish's keypoints, either one value per frame (a trace, such as a tail angle) or one value per video (a summary, such as the maximum of a trace).
+_Avoid_: feature, metric
+
+**Variable family**:
+A set of kinematic variables defined by one formula over a range of tail keypoints, such as the segmented tail angles of tail1 to tail9.
+
+**Variable set**:
+The reference frame and kinematic variables a person has defined, saved with the project and shareable with other projects.
+
+**Variable library**:
+The ready-made kinematic variables fintrack offers, taken from the lab's published definitions, which a person can add to their variable set.
+
+**Mid tail**:
+Keypoints tail4 to tail6.
+
+**Distal tail**:
+Keypoints tail7 to tail9, at the tip end.
+
+**Tail segment**:
+The straight piece of the tail ending at a tail keypoint, starting at the previous one (the swim bladder for tail1). Tail segment i ends at tail i.
+
+**Segmented tail angle**:
+The angle between the body axis, pointing toward the tail, and the line from the swim bladder to a tail keypoint.
+
+**Local segment angle**:
+The angle between the body axis, pointing toward the tail, and a tail segment.
+
+**Inter-segment angle**:
+The angle of a tail segment relative to the segment before it. For the first segment, the previous direction is the body axis.
+_Avoid_: joint angle (the thesis indexed this angle by its joint; fintrack indexes it by its segment, one higher)
+
+**Cumulative tail angle**:
+The sum of the inter-segment angles up to a segment. It equals that segment's local segment angle.
+
+**Lateral tail position**:
+How far a tail keypoint sits to the side of the body axis, signed by side and divided by the tail length.
+
+**Tail length**:
+The summed length of all tail segments from the swim bladder to tail9.
