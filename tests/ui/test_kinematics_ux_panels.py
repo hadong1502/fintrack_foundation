@@ -87,10 +87,6 @@ def test_every_files_panel_control_has_a_label(qtbot, tmp_path):
     assert _unlabelled(tab.files_panel) == []
 
 
-@pytest.mark.xfail(
-    reason="sketch (P2) and plot (P4) controls get their labels in their own packages; passes once they merge",
-    strict=False,
-)
 def test_every_combo_and_spin_box_in_the_tab_has_a_label(qtbot, tmp_path):
     tab = _tab(qtbot, tmp_path, external="ext.csv")
     assert _unlabelled(tab) == []
