@@ -196,7 +196,10 @@ def test_check_saves_variable_set_to_project(qtbot, tmp_path):
     t = _open(qtbot, project).kinematics_tab.table
     t.add_row("a = 1")
     t.check_now()
-    expected = VariableSet(tuple(Definition(x, pinned=True) for x in DEFAULTS) + (Definition("a = 1"),))
+    names = ["Origin", "Reference vector", "Inverse reference vector"]  # the default Names
+    expected = VariableSet(
+        tuple(Definition(x, pinned=True, label=n) for x, n in zip(DEFAULTS, names)) + (Definition("a = 1"),)
+    )
     assert project.kinematics_state().variable_set == expected
 
 

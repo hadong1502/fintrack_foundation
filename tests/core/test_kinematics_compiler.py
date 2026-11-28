@@ -221,9 +221,9 @@ def test_save_writes_the_documented_json(tmp_path):
         "format": "fintrack-vars",
         "schema_version": 1,
         "definitions": [
-            {"text": "origin = p_sb", "pinned": True},
-            {"text": "v_ref = mid(p_eyeL, p_eyeR) - p_sb", "pinned": True},
-            {"text": "v_inv = -v_ref", "pinned": True},
+            {"text": "origin = p_sb", "pinned": True, "label": "Origin"},
+            {"text": "v_ref = mid(p_eyeL, p_eyeR) - p_sb", "pinned": True, "label": "Reference vector"},
+            {"text": "v_inv = -v_ref", "pinned": True, "label": "Inverse reference vector"},
             {"text": "x = 1", "pinned": False},
         ],
     }

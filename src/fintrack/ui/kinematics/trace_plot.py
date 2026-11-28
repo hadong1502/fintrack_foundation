@@ -122,7 +122,8 @@ class TracePlot(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.plot_widget = pg.PlotWidget()
+        self.plot_widget = pg.PlotWidget(background=BACKGROUNDS["White"][0])
+        self.plot_widget.setMinimumSize(160, 120)  # small: the plot scales down with its region
         self.cursor_line = pg.InfiniteLine(movable=True)
         self.plot_widget.addItem(self.cursor_line)
         self.unit_box = QComboBox()

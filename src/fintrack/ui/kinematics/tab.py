@@ -76,11 +76,11 @@ class KinematicsTab(QWidget):
         bottom.addLayout(export_column, 0)
         bottom_widget = QWidget()
         bottom_widget.setLayout(bottom)
-        bottom_area = _scrolled(bottom_widget, min_width=300, min_height=160)
+        bottom_widget.setMinimumWidth(300)  # the plot region is not scrolled: the plot shrinks with it
 
         outer = QSplitter(Qt.Vertical)
         outer.addWidget(top)
-        outer.addWidget(bottom_area)
+        outer.addWidget(bottom_widget)
         outer.setSizes([450, 300])
         layout = QVBoxLayout(self)
         layout.addWidget(self.state_message)

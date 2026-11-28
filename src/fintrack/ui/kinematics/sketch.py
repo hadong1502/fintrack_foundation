@@ -337,6 +337,7 @@ class FishSketch(QWidget):
         self._hover_shape: tuple[str, int] | None = None  # (name, priority) of the shape pointed at on the fish
         self._hover_entry: str | None = None  # key entry pointed at
         self._hover_key: str | None = None  # key entry highlighted
+        self._key_collapsed = False  # the key shows only its "Key ▸" header
         self._drag: QPointF | None = None
 
         self.pose_box.currentIndexChanged.connect(self._stale)
@@ -439,8 +440,33 @@ class FishSketch(QWidget):
         """(symbol, meaning) of every key entry, in the key's order."""
         return list(KEY_ENTRIES)
 
-    def key_rect(self, symbol: str) -> QRectF:
-        """Where the key entry sits in the widget (an empty rect while the key is hidden)."""
+    def key_collapsed(self) -> bool:
+        return self._key_collapsed
+
+    def set_key_collapsed(self, collapsed: bool) -> None:
+        """Collapse the key to its "Key ▸" header, or expand it again ("Key ▾")."""
+        if collapsed != self._key_collapsed:
+            self._key_collapsed = collapsed
+            self._restyle()
+
+    def key_header_rect(self) -> QRectF:
+        """The clickable "Key ▾" / "Key ▸" header (an empty rect while the key is hidden)."""
+        box = self._scene().key_box
+        if box is None:
+            return QRectF()
+        return QRectF(box.left(), box.top(), box.width(), self._key_header_height())
+
+    def _key_header_height(self) -> float:
+        bold = QFont(self._small_font())
+        bold.setBold(True)
+        return QFontMetricsF(bold).height() + 6
+
+    def key_rect(self, symbol: str | None = None) -> QRectF:
+        """Where the key entry sits in the widget (an empty rect while the key is hidden or collapsed); with no
+        symbol, the whole key box, which is just the header while collapsed."""
+        if symbol is None:
+            box = self._scene().key_box
+            return QRectF(box) if box is not None else QRectF()
         return next((QRectF(r) for s, _, r in self._scene().key_rows if s == symbol), QRectF())
 
     def hover_at(self, pos: QPointF) -> str | None:
@@ -822,7 +848,7 @@ class FishSketch(QWidget):
     def _scene(self) -> _Scene:
         view = self._current()
         key = (id(view), self._zoom, float(self._pan[0]), float(self._pan[1]), self.width(), self.height(),
-               self.key_button.isChecked())  # fmt: skip
+               self.key_button.isChecked(), self._key_collapsed)  # fmt: skip
         if self._scene_cache is None or self._scene_cache[0] != key:
             self._scene_cache = (key, self._build_scene(view))
         return self._scene_cache[1]
@@ -923,6 +949,8 @@ class FishSketch(QWidget):
         width = min(240.0, max(150.0, self.width() * 0.42))
         text_w = max(width - sym_w - 12, 40.0)
         x, y = 6.0, self._bar_bottom() + 6.0
+        if self._key_collapsed:
+            return [], QRectF(x, y, bold_metrics.horizontalAdvance("Key ▸") + 16, self._key_header_height())
         rows = []
         top = y + bold_metrics.height() + 4  # the "Key" heading
         for s, m in KEY_ENTRIES:
@@ -1047,7 +1075,10 @@ class FishSketch(QWidget):
     # --- mouse -----------------------------------------------------------------------------------------------------
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.LeftButton and self.key_header_rect().contains(event.position()):
+            self.set_key_collapsed(not self._key_collapsed)
+            event.accept()
+        elif event.button() == Qt.LeftButton:
             self._drag = event.position()
             event.accept()
         else:
@@ -1385,7 +1416,7 @@ class FishSketch(QWidget):
         painter.setFont(bold)
         painter.setPen(QColor("#333333"))
         heading = QRectF(scene.key_box.left() + 6, scene.key_box.top() + 2, scene.key_box.width() - 12, 16)
-        painter.drawText(heading, Qt.AlignLeft | Qt.AlignVCenter, "Key")
+        painter.drawText(heading, Qt.AlignLeft | Qt.AlignVCenter, "Key ▸" if self._key_collapsed else "Key ▾")
         sym_w = max(QFontMetricsF(bold).horizontalAdvance(s) for s, _ in KEY_ENTRIES) + 12
         for symbol, text, rect in scene.key_rows:
             if symbol == self._hover_key:

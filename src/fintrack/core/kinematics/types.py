@@ -30,6 +30,7 @@ class ValueType(enum.Enum):
 
 
 REFERENCE_FRAME_NAMES = ("origin", "v_ref", "v_inv")
+REFERENCE_FRAME_LABELS = ("Origin", "Reference vector", "Inverse reference vector")  # default Names
 KEYPOINT_NAMES = ("p_eyeL", "p_eyeR", "p_sb") + tuple(f"p_t{i}" for i in range(1, 10))
 
 
@@ -71,8 +72,10 @@ class VariableSet:
     def default(cls) -> VariableSet:
         return cls(
             tuple(
-                Definition(text, pinned=True)
-                for text in ("origin = p_sb", "v_ref = mid(p_eyeL, p_eyeR) - p_sb", "v_inv = -v_ref")
+                Definition(text, pinned=True, label=label)
+                for text, label in zip(
+                    ("origin = p_sb", "v_ref = mid(p_eyeL, p_eyeR) - p_sb", "v_inv = -v_ref"), REFERENCE_FRAME_LABELS
+                )
             )
         )
 

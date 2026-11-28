@@ -213,9 +213,9 @@ def test_variables_csv_has_one_row_per_definition(tmp_path):
     df = pd.read_csv(out / "kinematics_variables.csv", keep_default_na=False, dtype=str)
     assert list(df.columns) == ["name", "variable", "formula", "type", "unit", "note"]
     assert df.values.tolist() == [
-        ["", "origin", "origin = p_sb", "point", "px", ""],
-        ["", "v_ref", "v_ref = mid(p_eyeL, p_eyeR) - p_sb", "vector", "px", ""],
-        ["", "v_inv", "v_inv = -v_ref", "vector", "px", ""],
+        ["Origin", "origin", "origin = p_sb", "point", "px", ""],
+        ["Reference vector", "v_ref", "v_ref = mid(p_eyeL, p_eyeR) - p_sb", "vector", "px", ""],
+        ["Inverse reference vector", "v_inv", "v_inv = -v_ref", "vector", "px", ""],
         ["Segmented tail angle", "theta", FAMILY, "angle", "deg", "Swing of each tail point."],
         ["", "m", "m = tmax(theta[6])", "summary", "deg", "Largest swing of tail point 6."],
     ]

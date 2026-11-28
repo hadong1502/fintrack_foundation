@@ -39,6 +39,7 @@ from fintrack.core.kinematics import (
     load_variable_set,
     save_variable_set,
 )
+from fintrack.core.kinematics.types import REFERENCE_FRAME_LABELS
 from fintrack.core.kinematics.language import FormulaError, parse_definition
 from fintrack.ui.kinematics.function_help import FunctionHelpDialog
 from fintrack.ui.kinematics.library_dialog import LibraryDialog
@@ -90,14 +91,10 @@ class VariableTable(QWidget):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(_COL_NAME, QHeaderView.Interactive)
-        header.setSectionResizeMode(_COL_DEF, QHeaderView.Stretch)
-        header.setSectionResizeMode(_COL_STATUS, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(_COL_TYPE, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(_COL_UNIT, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(_COL_NOTE, QHeaderView.Interactive)
-        self.table.setColumnWidth(_COL_NAME, 140)
-        self.table.setColumnWidth(_COL_NOTE, 200)
+        header.setSectionResizeMode(QHeaderView.Interactive)  # every divider can be dragged
+        header.setStretchLastSection(True)
+        for col, width in ((_COL_NAME, 150), (_COL_DEF, 280), (_COL_STATUS, 90), (_COL_TYPE, 80), (_COL_UNIT, 60)):
+            self.table.setColumnWidth(col, width)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
 
         self.choose_library_entries: Callable = self._dialog_choose_library_entries
@@ -191,6 +188,7 @@ class VariableTable(QWidget):
         edit = self._edit(row)
         if edit.text() != text:
             edit.setText(text)  # textEdited is not emitted for programmatic changes
+            edit.setCursorPosition(0)  # show the start of the text, not its end
         self._schedule_check(row)
 
     def set_row_label(self, row: int, text: str) -> None:
@@ -203,6 +201,7 @@ class VariableTable(QWidget):
         edit = self._edit(row, col)
         if edit.text() != text:
             edit.setText(text)
+            edit.setCursorPosition(0)
         self._save_timer.start(self.CHECK_DELAY_MS)
 
     def add_row(self, text: str = "") -> int:
@@ -461,21 +460,33 @@ class VariableTable(QWidget):
             self.table.setRowCount(len(definitions))
             self._pinned = [d.pinned for d in definitions]
             self._spans = {}
+            pin_rank = 0
             for row, d in enumerate(definitions):
-                for col, text in ((_COL_NAME, d.label), (_COL_DEF, d.text), (_COL_NOTE, d.note)):
+                label = d.label
+                if d.pinned:  # an older file may have no Name on a reference-frame row: show (and save) the default
+                    if not label and pin_rank < len(REFERENCE_FRAME_LABELS):
+                        label = REFERENCE_FRAME_LABELS[pin_rank]
+                    pin_rank += 1
+                for col, text in ((_COL_NAME, label), (_COL_DEF, d.text), (_COL_NOTE, d.note)):
                     edit = QLineEdit(text)
                     edit.setFrame(False)
+                    edit.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                    edit.setCursorPosition(0)
+                    hint = {_COL_NAME: "Your own name for this row", _COL_DEF: "",
+                            _COL_NOTE: "Anything you want to remember about this row"}[col]
+                    edit.setToolTip(text or hint)
+                    edit.textChanged.connect(lambda t, e=edit, h=hint: self._text_changed(e, t, h))
+                    edit.editingFinished.connect(lambda e=edit: e.setCursorPosition(0))
                     edit.installEventFilter(self)
                     if col == _COL_DEF:
                         edit.textEdited.connect(lambda _t, e=edit: self._edited(e))
                     else:
-                        edit.setToolTip("Your own name for this row" if col == _COL_NAME
-                                        else "Anything you want to remember about this row")
                         edit.textEdited.connect(lambda _t: self._save_timer.start(self.CHECK_DELAY_MS))
                     self.table.setCellWidget(row, col, edit)
                 for col in _ITEM_COLS:
                     item = QTableWidgetItem("")
                     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                    item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                     self.table.setItem(row, col, item)
                 self._paint_row(row, _PINNED_TINT if d.pinned else None)
         finally:
@@ -485,6 +496,10 @@ class VariableTable(QWidget):
             if check is not None:
                 self._show_check(row, check)
         self._update_buttons()
+
+    @staticmethod
+    def _text_changed(edit: QLineEdit, text: str, hint: str) -> None:
+        edit.setToolTip(text or hint)
 
     def _row_of(self, edit: QObject, cols=(_COL_DEF,)) -> int:
         for row in range(self.row_count()):
@@ -498,6 +513,8 @@ class VariableTable(QWidget):
             self._schedule_check(row)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.FocusOut and isinstance(obj, QLineEdit):
+            obj.setCursorPosition(0)
         if event.type() == QEvent.FocusIn and isinstance(obj, QLineEdit):
             row = self._row_of(obj, _EDIT_COLS)
             if row >= 0 and row != self.selected_row():

@@ -1,4 +1,4 @@
-"""UX round P1 (#16): every region of the Kinematics tab sits in a scroll area, file names wrap, controls are labelled."""
+"""UX round P1 (#16): the files, sketch and table regions sit in a scroll area (not the plot), file names wrap, controls are labelled."""
 
 from __future__ import annotations
 
@@ -28,15 +28,17 @@ def _scroll_ancestor(w: QWidget):
     return None
 
 
-def test_each_region_is_inside_a_scroll_area(qtbot, tmp_path):
+def test_files_sketch_table_regions_are_inside_a_scroll_area(qtbot, tmp_path):
     tab = _tab(qtbot, tmp_path)
     areas = []
-    for region in (tab.files_panel, tab.sketch, tab.table, tab.plot):
+    for region in (tab.files_panel, tab.sketch, tab.table):
         area = _scroll_ancestor(region)
         assert area is not None
         assert tab.isAncestorOf(area)
         areas.append(area)
-    assert len({id(a) for a in areas}) == 4
+    assert len({id(a) for a in areas}) == 3
+    # user decision (UX tweaks): the plot region is not scrolled; the plot scales with it instead
+    assert _scroll_ancestor(tab.plot) is None
 
 
 def test_long_file_name_wraps_and_shows_full_path(qtbot, tmp_path):
