@@ -1,4 +1,5 @@
-"""Kinematics export (spec #16, ticket #24): per-file CSV and JSON plus one summary CSV, written all-or-nothing."""
+"""Kinematics export (spec #16, ticket #24): per-file CSV and JSON, the variable list (CSV and .fintrack-vars) and
+one summary CSV, written all-or-nothing."""
 
 from __future__ import annotations
 
@@ -11,13 +12,13 @@ from pathlib import Path
 import numpy as np
 
 from fintrack import __version__
-from fintrack.core.kinematics.compiler import check_variable_set, give_plain_permissions
-from fintrack.core.kinematics.types import Evaluation, KinematicsError, PoseFileEntry, VariableSet
+from fintrack.core.kinematics.compiler import check_variable_set, give_plain_permissions, variable_set_bytes
+from fintrack.core.kinematics.types import Evaluation, KinematicsError, PoseFileEntry, RowCheck, VariableSet
 
-SIGN_CONVENTION = (
-    "Angles are positive counter-clockwise on screen (image y axis pointing down is accounted for); "
-    "this is the opposite of the thesis convention."
-)
+SIGN_CONVENTION = "Angles are counter-clockwise on screen positive (image y pointing down is accounted for)"
+VARIABLES_CSV = "kinematics_variables.csv"
+VARIABLES_FILE = "kinematics_variables.fintrack-vars"
+SUMMARY_CSV = "kinematics_summary.csv"
 
 
 def _stems(items) -> list[str]:
@@ -98,14 +99,30 @@ def _summary_bytes(items, stems) -> bytes:
     return frame.to_csv(index=False, lineterminator="\n").encode("utf-8")
 
 
+def _variables_bytes(variable_set: VariableSet, checks: list[RowCheck]) -> bytes:
+    """One row per definition: its Name, variable, full row text, type, unit and Note."""
+    import pandas as pd
+
+    rows = [
+        {"name": d.label, "variable": c.name or "", "formula": d.text,
+         "type": c.value_type.value if c.value_type is not None else "", "unit": c.unit, "note": d.note}
+        for d, c in zip(variable_set.definitions, checks)
+    ]
+    frame = pd.DataFrame(rows, columns=["name", "variable", "formula", "type", "unit", "note"])
+    return frame.to_csv(index=False, lineterminator="\n").encode("utf-8")
+
+
 def export_kinematics(
     items: Sequence[tuple[PoseFileEntry, Evaluation]], variable_set: VariableSet, folder: str | os.PathLike
 ) -> list[Path]:
-    """Write ``<stem>_kinematics.csv/.json`` per item and ``kinematics_summary.csv`` into ``folder``.
+    """Write ``<stem>_kinematics.csv/.json`` per item, ``kinematics_variables.csv`` and
+    ``kinematics_variables.fintrack-vars`` (the variable set, reloadable with Load) and ``kinematics_summary.csv``
+    into ``folder``.
 
     Refused while any definition has an error. Every file is first written under a temporary name; old files
     are replaced only once all new ones are complete, and on any failure the folder is left as it was."""
-    for k, row in enumerate(check_variable_set(variable_set), start=1):
+    checks = check_variable_set(variable_set)
+    for k, row in enumerate(checks, start=1):
         if not row.ok:
             raise KinematicsError(f"Can't export: row {k}: {row.message}")
     items = list(items)
@@ -119,7 +136,9 @@ def export_kinematics(
     for (entry, ev), stem in zip(items, stems):
         payloads.append((folder / f"{stem}_kinematics.csv", _csv_bytes(entry, ev)))
         payloads.append((folder / f"{stem}_kinematics.json", _json_bytes(entry, ev, variable_set, units)))
-    payloads.append((folder / "kinematics_summary.csv", _summary_bytes(items, stems)))
+    payloads.append((folder / VARIABLES_CSV, _variables_bytes(variable_set, checks)))
+    payloads.append((folder / VARIABLES_FILE, variable_set_bytes(variable_set)))
+    payloads.append((folder / SUMMARY_CSV, _summary_bytes(items, stems)))
 
     created: list[Path] = []
     missing = folder

@@ -1,6 +1,7 @@
 """Acceptance tests for ticket #23 (kinematics library), task 2: the variable library, part of #16 (user stories 46-52).
 library() returns 24 entries, in order; each entry's definitions list its dependency rows first, then its own row, and
-check clean on top of the default reference frame. Titles and texts are the ticket's literal table."""
+check clean on top of the default reference frame. Texts are the ticket's literal table; titles (Names) are the
+UX round's table (user decision)."""
 
 from __future__ import annotations
 
@@ -12,30 +13,30 @@ from fintrack.core.kinematics.evaluate import evaluate
 from kinematics_eval_helpers import chain_fish
 
 TITLES = (
-    "Segmented tail angle θ_i",
-    "Local segment angle γ_i",
-    "Inter-segment angle φ_i",
-    "Cumulative tail angle Φ_i",
-    "Total cumulative tail angle Φ_tot",
-    "Tail length L",
-    "Lateral tail position D_i",
-    "Mid-tail θ",
-    "Distal-tail θ",
-    "Mid-tail γ",
-    "Distal-tail γ",
-    "Mid-tail φ",
-    "Distal-tail φ",
-    "Angular velocity of θ_i",
-    "Angular velocity of γ_i",
-    "Angular velocity of φ_i",
-    "Angular velocity of Φ_i",
-    "Angular velocity of Φ_tot",
-    "Angular velocity of mid-tail θ",
-    "Angular velocity of distal-tail θ",
-    "Angular velocity of mid-tail γ",
-    "Angular velocity of distal-tail γ",
-    "Angular velocity of mid-tail φ",
-    "Angular velocity of distal-tail φ",
+    "Segmented tail angle",
+    "Local segment angle",
+    "Inter-segment angle",
+    "Cumulative tail angle",
+    "Total cumulative tail angle",
+    "Tail length",
+    "Lateral tail position",
+    "Mid-tail segmented tail angle",
+    "Distal-tail segmented tail angle",
+    "Mid-tail local segment angle",
+    "Distal-tail local segment angle",
+    "Mid-tail inter-segment angle",
+    "Distal-tail inter-segment angle",
+    "Angular velocity of segmented tail angle",
+    "Angular velocity of local segment angle",
+    "Angular velocity of inter-segment angle",
+    "Angular velocity of cumulative tail angle",
+    "Angular velocity of total cumulative tail angle",
+    "Angular velocity of mid-tail segmented tail angle",
+    "Angular velocity of distal-tail segmented tail angle",
+    "Angular velocity of mid-tail local segment angle",
+    "Angular velocity of distal-tail local segment angle",
+    "Angular velocity of mid-tail inter-segment angle",
+    "Angular velocity of distal-tail inter-segment angle",
 )
 
 THETA = "theta[i] = angle(v_inv, p_t[i] - p_sb) for i = 1..9"
@@ -97,15 +98,10 @@ def test_no_entry_is_pinned():
 
 
 def test_notes_and_descriptions_present():
+    # UX round (user decision): the thesis note is gone; every entry keeps a plain one-sentence Note (description)
     entries = _entries()
-    empty = [e.title for e in entries if not e.description.strip() or not e.thesis_note.strip()]
-    sign_missing = [
-        e.title for e in entries
-        if e.title != "Tail length L" and "Opposite sign" not in e.thesis_note and "opposite sign" not in e.thesis_note
-    ]
-    by_title = {e.title: e for e in entries}
-    assert (empty, sign_missing, "Same value" in by_title["Tail length L"].thesis_note,
-            "phi_(i+1)" in by_title["Inter-segment angle φ_i"].thesis_note) == ([], [], True, True)
+    empty = [e.title for e in entries if not e.description.strip()]
+    assert (empty, [e.title for e in entries if "thesis" in e.description.lower()]) == ([], [])
 
 
 def _missing_p_t5_evaluation():

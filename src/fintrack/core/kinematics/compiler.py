@@ -236,19 +236,25 @@ def give_plain_permissions(fd: int) -> None:
     os.fchmod(fd, 0o666 & ~mask)
 
 
-def save_variable_set(variable_set: VariableSet, path: str | os.PathLike) -> None:
-    """Write the set as UTF-8 JSON, to a temporary name first and then moved into place."""
-    target = Path(path)
+def variable_set_bytes(variable_set: VariableSet) -> bytes:
+    """The .fintrack-vars file content of ``variable_set`` (UTF-8 JSON)."""
     payload = {
         "format": FORMAT_NAME,
         "schema_version": SCHEMA_VERSION,
         "definitions": [d.to_dict() for d in variable_set.definitions],
     }
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def save_variable_set(variable_set: VariableSet, path: str | os.PathLike) -> None:
+    """Write the set as UTF-8 JSON, to a temporary name first and then moved into place."""
+    target = Path(path)
+    data = variable_set_bytes(variable_set)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".tmp")
     try:
         give_plain_permissions(fd)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
         os.replace(tmp, target)
     except BaseException:
         try:

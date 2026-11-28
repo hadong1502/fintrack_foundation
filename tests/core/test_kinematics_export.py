@@ -189,9 +189,10 @@ def test_json_units_cover_every_trace_and_summary_column(tmp_path):
     assert set(_json(out)["units"]) >= {*ev.traces, *ev.summaries}
 
 
-@pytest.mark.parametrize("word", ["counter-clockwise", "on screen", "opposite", "thesis"])
+@pytest.mark.parametrize("word", ["counter-clockwise", "on screen"])
 def test_json_sign_convention_mentions(tmp_path, word):
-    # #16 user story 84: the sign statement says counter-clockwise on screen, opposite of the thesis
+    # #16 user story 84: the sign statement says counter-clockwise on screen (UX round, user decision: the thesis
+    # comparison is dropped, so "opposite" and "thesis" are no longer in it)
     out, _ = _export(tmp_path)
     assert word in _json(out)["sign_convention"]
 
@@ -236,8 +237,10 @@ def test_summary_csv_leaves_a_missing_summary_empty(tmp_path):
 def test_returns_paths_in_item_order_with_summary_last(tmp_path):
     # #16 user stories 67-70
     out, paths = _export(tmp_path)
+    # UX round (user decision): the variable list files come before the summary
     assert [Path(p) for p in paths] == [out / "a_kinematics.csv", out / "a_kinematics.json", out / "b_kinematics.csv",
-                                        out / "b_kinematics.json", out / "kinematics_summary.csv"]
+                                        out / "b_kinematics.json", out / "kinematics_variables.csv",
+                                        out / "kinematics_variables.fintrack-vars", out / "kinematics_summary.csv"]
 
 
 def test_every_returned_path_exists(tmp_path):

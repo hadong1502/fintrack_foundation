@@ -40,7 +40,7 @@ def test_dialog_lists_every_entry_unchecked(qtbot):
 
 
 def test_dialog_shows_formula_description_and_note(qtbot):
-    # #16 user story: selecting an entry shows its definitions, description and thesis note
+    # #16 user story: selecting an entry shows its definitions and Note (UX round, user decision: no thesis note)
     lib = library()
     entry = lib[6]  # D_i
     dialog = LibraryDialog(lib)
@@ -49,9 +49,8 @@ def test_dialog_shows_formula_description_and_note(qtbot):
     shown = (
         all(d.text in dialog.formula_text.toPlainText() for d in entry.definitions),
         dialog.description_label.text(),
-        dialog.thesis_label.text(),
     )
-    assert shown == (True, entry.description, entry.thesis_note)
+    assert shown == (True, entry.description)
 
 
 def test_chosen_follows_checks_in_library_order(qtbot):

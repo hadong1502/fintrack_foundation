@@ -32,7 +32,7 @@ def test_D_and_L_use_the_poses_own_tail_length():
         track = _long_tail_pose(rot)
         p = _frame_points(track, 0)
         assert abs(thesis_L(p) - 110.0) < 1e-9
-        traces = _evaluate_titles(track, "Tail length L", "Lateral tail position D_i")
+        traces = _evaluate_titles(track, "Tail length", "Lateral tail position")
         np.testing.assert_allclose(traces["L"][0], thesis_L(p), rtol=L_RTOL, atol=0)
         got = np.array([traces[f"D_{i}"][0] for i in range(1, 10)])
         expected = np.array([-thesis_D(p, i) for i in range(1, 10)])

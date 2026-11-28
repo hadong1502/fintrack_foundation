@@ -137,7 +137,7 @@ bottom. Your variable set and pose-file list are saved with the project automati
 
 ### Reference frame and keypoints
 
-Keypoints are named as in the thesis: `p_eyeL`, `p_eyeR`, `p_sb` (swim bladder) and `p_t1` … `p_t9` (tail, tip
+Keypoints are named `p_eyeL`, `p_eyeR` (left and right eye), `p_sb` (swim bladder) and `p_t1` … `p_t9` (tail, tip
 last). The three pinned rows at the top define the reference frame; you can edit them but not delete them:
 
 | Row | Default | Meaning |
@@ -151,10 +151,15 @@ head end of the body chain (the eye midpoint with the default frame).
 
 ### Formulas
 
-Each row is `name = formula`. Names use letters, digits and underscores, start with a letter, and must not clash with
-keypoints, functions or other rows. A row may use any other row, in any order; circular definitions are reported. A
-**family** defines several members in one row with `for i = a..b`, using `[i]`, `[i-1]` and `[i+1]`; members are
-used as `theta[6]` and exported as `theta_6`. Examples:
+The variable table has the columns **Name** (your own words for the row, free text), **Formula**, **Status**,
+**Type**, **Unit** and **Note** (free text). Name and Note are only for you and travel with the row (project, Save,
+Load, Export); the formula is what is computed. The **?** button next to the table buttons lists every function with an
+example.
+
+Each formula row is `name = formula`. Names use letters, digits and underscores, start with a letter, and must not
+clash with keypoints, functions or other rows. A row may use any other row, in any order; circular definitions are
+reported. A **family** defines several members in one row with `for i = a..b`, using `[i]`, `[i-1]` and `[i+1]`;
+members are used as `theta[6]` and exported as `theta_6`. Examples:
 
 ```formulas
 theta[i] = angle(v_inv, p_t[i] - p_sb) for i = 1..9
@@ -171,34 +176,34 @@ error (use `mid`). A vector remembers its start: `p - q` starts at `q`. Formulas
 shows ✓ or the error in plain words, its type and its unit. Rows with errors are skipped in the preview and block
 Export. Formulas are read by fintrack's own parser and never run as code, so loading a labmate's file is safe.
 
-Functions (u, v vectors; p, q, a points; x a number):
+Functions (u and v are vectors; p, q and a are points; x is a number; the examples use `theta` and `phi` from the
+library):
 
-| Function | Returns |
-|---|---|
-| `angle(u, v)` | signed angle from u to v, degrees in (−180, 180] |
-| `mid(a, b, …)` | midpoint of two or more points |
-| `dist(p, q)` | distance between two points (px) |
-| `dist(p, v)` | distance from p to the axis along v through v's start (px, no sign) |
-| `lateral(p, v)` | the same distance with a sign: + on the counter-clockwise side of v |
-| `along(p, v)` | how far p lies along v's axis, from v's start (px) |
-| `at(v, a)` | v moved to start at point a |
-| `len(v)` | length of v (px) |
-| `dot(u, v)` | dot product (px²) |
-| `cross(u, v)` | cross product, + when v is counter-clockwise from u (px²) |
-| `perp(v)` | v turned 90° counter-clockwise |
-| `unit(v)` | v scaled to length 1 |
-| `abs(x)` | absolute value |
-| `rad(x)` | degrees to radians (deg/s to rad/s) |
-| `smooth(x, n)` | centred rolling mean over n frames (default 5); empty neighbours are skipped and an empty frame stays empty |
-| `vel(x)` | rate of change per second, using the file's frame rate (deg/s or px/s); an empty frame stays empty |
-| `unwrap(x)` | an angle trace without the jumps at ±180° |
-| `sum(f[a..b])` | per-frame sum of family members a to b (or `sum(x, y, …)` of numbers) |
-| `mean(f[a..b])` | per-frame mean of family members a to b (or `mean(x, y, …)`) |
-| `tmax(x)` | summary: largest value in the frame window |
-| `tmin(x)` | summary: smallest value in the window |
-| `tmean(x)` | summary: mean over the window |
-| `tabsmax(x)` | summary: the value farthest from zero in the window, sign kept |
-| `tvalue(x, frame)` | summary: the value at that frame number (empty if outside the window) |
+| Function | Returns | Example |
+|---|---|---|
+| `angle(u, v)` | the angle from u to v in degrees, between −180 and 180; counter-clockwise on screen is positive | `a6 = angle(v_inv, p_t6 - p_sb)` |
+| `mid(a, b, …)` | the point halfway between two or more points | `eyes = mid(p_eyeL, p_eyeR)` |
+| `dist(p, q)` | the distance between two points in px; dist(p, v) is the distance from p to the line along v, never negative | `d9 = dist(p_sb, p_t9)` |
+| `lateral(p, v)` | how far p sits to the side of the line along v, in px: positive on the counter-clockwise side | `side9 = lateral(p_t9, v_inv)` |
+| `along(p, v)` | how far p lies along the line of v, measured from where v starts (px) | `ahead9 = along(p_t9, v_inv)` |
+| `at(v, a)` | the same vector v, moved to start at point a | `axis6 = at(v_inv, p_t6)` |
+| `len(v)` | the length of v (px) | `seg1 = len(p_t1 - p_sb)` |
+| `dot(u, v)` | the dot product of u and v (px²) | `push9 = dot(v_inv, p_t9 - p_sb)` |
+| `cross(u, v)` | the cross product of u and v (px²), positive when v points counter-clockwise from u | `turn9 = cross(v_inv, p_t9 - p_sb)` |
+| `perp(v)` | v turned a quarter turn (90°) counter-clockwise | `side_axis = perp(v_inv)` |
+| `unit(v)` | v stretched or shrunk to length 1, pointing the same way | `dir = unit(v_inv)` |
+| `abs(x)` | x without its sign (zero or more) | `size6 = abs(theta[6])` |
+| `rad(x)` | x changed from degrees to radians (or from deg/s to rad/s) | `theta6_rad = rad(theta[6])` |
+| `smooth(x, n)` | x averaged over n neighbouring frames, centred on each frame (5 if n is left out); empty neighbours are skipped and an empty frame stays empty | `theta6_smooth = smooth(theta[6], 5)` |
+| `vel(x)` | how fast x changes per second, using the file's frame rate (deg/s or px/s); an empty frame stays empty | `dtheta6 = vel(smooth(theta[6], 5))` |
+| `unwrap(x)` | an angle over time without the jumps at ±180° | `theta6_unwrapped = unwrap(theta[6])` |
+| `sum(f[a..b])` | the members a to b of family f added up in each frame (or sum(x, y, …) of numbers) | `Phi_tot = sum(phi[2..9])` |
+| `mean(f[a..b])` | the average of members a to b of family f in each frame (or mean(x, y, …)) | `theta_mid = mean(theta[4..6])` |
+| `tmax(x)` | one number per file: the largest value in the frame window | `peak6 = tmax(theta[6])` |
+| `tmin(x)` | one number per file: the smallest value in the frame window | `low6 = tmin(theta[6])` |
+| `tmean(x)` | one number per file: the average over the frame window | `avg6 = tmean(theta[6])` |
+| `tabsmax(x)` | one number per file: the value farthest from zero in the frame window, sign kept | `biggest6 = tabsmax(theta[6])` |
+| `tvalue(x, frame)` | one number per file: the value at that frame number (empty if the frame is outside the window) | `theta6_at_100 = tvalue(theta[6], 100)` |
 
 `+ - * /` work as usual. `smooth` and `vel` unwrap angles first (in degrees, or in radians after `rad`), and the plot
 shows angles unwrapped; `smooth(unwrap(a))` stays unwrapped. A frame where a
@@ -206,14 +211,16 @@ needed keypoint is missing gives an **empty** value (never 0) for every variable
 frames. Under the plot, the tab says how many frames of each ticked file have missing keypoints (values that use them
 are empty there, not interpolated), and each export's `.json` records that count as `frames_with_missing_keypoints`.
 
-### Sign convention
+### Units and signs
 
 Angles are in degrees, **counter-clockwise on screen positive** (fintrack accounts for image y pointing down);
-`lateral` and `cross` follow the same rule. This is the **opposite** sign to the thesis's published values: compare
+`lateral` and `cross` follow the same rule. Velocities are in deg/s, distances in px, time in ms. Each export's `.json`
+states the sign convention.
+
+**Comparing with the thesis.** The thesis's published angles and positions have the **opposite** sign: compare
 `theta_i` with −θ_i of the thesis. The inter-segment angle is indexed by tail segment, one higher than the thesis's
 joint index: thesis φ_i = −`phi_(i+1)`, and `phi_1` is the first segment measured against the body axis (via
-`p_t[-1]`). Velocities are in deg/s (the thesis code used rad/s), distances in px, time in ms. Each export's `.json`
-states the sign convention.
+`p_t[-1]`). The thesis code gave angular velocities in rad/s; use `rad(...)` or multiply by π/180 to compare.
 
 ### Sketch, trace plot and library
 
@@ -223,10 +230,11 @@ states the sign convention.
 - **Trace plot**: the selected row over time for every ticked file (family members in distinct colours), with the
   frame window marked. The x axis is in frames or ms; moving the cursor moves the sketch. A summary shows as one number
   per file.
-- **From library…** adds the lab's thesis variables as ordinary, editable rows: segmented tail angle `theta`, local
-  segment angle `gamma`, inter-segment angle `phi` and cumulative angle `Phi` (each for i = 1..9), `Phi_tot`, tail
-  length `L`, lateral tail position `D` (= `lateral(p_t[i], v_inv) / L`), mid-tail (tail4–6) and distal-tail (tail7–9)
-  means, and angular velocities `vel(smooth(x, 5))`. Each entry shows how it maps to the thesis numbering and sign.
+- **From library…** adds common tail variables as ordinary, editable rows: segmented tail angle `theta`, local
+  segment angle `gamma`, inter-segment angle `phi` and cumulative tail angle `Phi` (each for i = 1..9), `Phi_tot`,
+  tail length `L`, lateral tail position `D` (= `lateral(p_t[i], v_inv) / L`), mid-tail (tail points 4–6) and
+  distal-tail (7–9) averages, and angular velocities `vel(smooth(x, 5))`. Each entry shows its Name, its formula rows
+  and a one-sentence Note; the Name and Note fill the new row's Name and Note.
 
 ### Export and variable-set files
 
@@ -237,11 +245,19 @@ states the sign convention.
 - `<stem>_kinematics.json`: the formulas, reference frame, source pose file, fps, frame window, likelihood cut-off,
   units, sign convention and app version, so every number can be reproduced.
 
-plus one `kinematics_summary.csv` with a row per file and a column per summary variable. Export is refused, with the
-reason, while any row has an error. Old files are replaced only after all new ones are written.
+plus, once per export:
+
+- `kinematics_variables.csv`: one row per variable with the columns `name` (the row's Name), `variable`, `formula`
+  (the full row), `type`, `unit` and `note`.
+- `kinematics_variables.fintrack-vars`: the same variable set, which **Load** reads back.
+- `kinematics_summary.csv`: a row per file and a column per summary variable.
+
+Export is refused, with the reason, while any row has an error. Old files are replaced only after all new ones are
+written.
 
 **Save** and **Load** under the table write and read a `.fintrack-vars` file, to reuse a variable set in other
-projects or share it. Rows this version doesn't understand load with their error shown.
+projects or share it, Names and Notes included. Rows this version doesn't understand load with their error
+shown.
 
 ## Tests
 

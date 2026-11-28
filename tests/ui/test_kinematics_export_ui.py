@@ -46,7 +46,8 @@ def test_export_button_writes_files_for_a_ticked_file(qtbot, tmp_path):
     tab.choose_export_folder = lambda suggested: str(out)
     _click(qtbot, tab)
     assert (sorted(p.name for p in out.iterdir()) if out.is_dir() else None) == [
-        "fish1_kinematics.csv", "fish1_kinematics.json", "kinematics_summary.csv"]
+        "fish1_kinematics.csv", "fish1_kinematics.json", "kinematics_summary.csv", "kinematics_variables.csv",
+        "kinematics_variables.fintrack-vars"]  # UX round (user decision): + the variable list
 
 
 def test_export_message_starts_with_exported_on_success(qtbot, tmp_path):
@@ -62,7 +63,9 @@ def test_export_returns_the_written_paths(qtbot, tmp_path):
     tab = _with_row(qtbot, tmp_path)
     out = tmp_path / "out"
     tab.choose_export_folder = lambda suggested: str(out)
-    assert [p.name for p in tab.export()] == ["fish1_kinematics.csv", "fish1_kinematics.json", "kinematics_summary.csv"]
+    assert [p.name for p in tab.export()] == [  # UX round (user decision): + the variable list
+        "fish1_kinematics.csv", "fish1_kinematics.json", "kinematics_variables.csv", "kinematics_variables.fintrack-vars",
+        "kinematics_summary.csv"]
 
 
 def test_chooser_is_offered_the_folder_of_the_first_ticked_file(qtbot, tmp_path):
