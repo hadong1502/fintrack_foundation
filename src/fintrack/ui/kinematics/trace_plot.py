@@ -3,20 +3,32 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QComboBox, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QMarginsF, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPageLayout, QPageSize, QPainter, QPdfWriter, QPixmap
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
 
 from fintrack.core.kinematics import PoseFileEntry
 from fintrack.core.kinematics.types import Evaluation, ValueType
 
-# One fixed palette (the matplotlib "tab10" colours), at least 9 distinct colours.
-_PALETTE = (
+# "distinct": the matplotlib "tab10" colours (a gradient is wrong for unordered things).
+_DISTINCT = (
     "#1f77b4",
     "#ff7f0e",
     "#2ca02c",
@@ -28,6 +40,9 @@ _PALETTE = (
     "#bcbd22",
     "#17becf",
 )
+PALETTES = ("viridis", "plasma", "cividis", "coolwarm", "distinct")
+BACKGROUNDS = {"White": ("#ffffff", "#000000"), "Black": ("#000000", "#ffffff")}  # name -> (background, foreground)
+_COOLWARM = ((59, 76, 192), (221, 221, 221), (180, 4, 38))  # Moreland's cool-warm endpoints and midpoint
 _STYLES = (("solid", Qt.PenStyle.SolidLine), ("dash", Qt.PenStyle.DashLine), ("dot", Qt.PenStyle.DotLine))
 _FAMILY_RE = re.compile(r"_(\d+)$")
 
@@ -41,6 +56,25 @@ class _Curve:
     color: str
     style: str
     item: pg.PlotDataItem
+
+
+def _gradient(palette: str, n: int, dark_background: bool) -> list[str]:
+    """`n` colours (hex) along `palette`, kept away from the end that vanishes into the background."""
+    if palette == "distinct":
+        return [_DISTINCT[i % len(_DISTINCT)] for i in range(n)]
+    lo, hi = (0.15, 1.0) if dark_background else (0.0, 0.85)
+    pos = np.linspace(lo, hi, n) if n > 1 else np.array([(lo + hi) / 2])
+    if palette == "coolwarm":
+        stops = np.array(_COOLWARM, dtype=float)
+        out = []
+        for t in pos:
+            x = t * (len(stops) - 1)
+            i = min(int(x), len(stops) - 2)
+            r, g, b = (stops[i] + (x - i) * (stops[i + 1] - stops[i])).round().astype(int)
+            out.append(QColor(int(r), int(g), int(b)).name())
+        return out
+    cmap = pg.colormap.get(palette)
+    return [QColor(cmap.map(float(t), mode="qcolor")).name() for t in pos]
 
 
 def _unwrap(a: np.ndarray) -> np.ndarray:
@@ -78,18 +112,52 @@ class TracePlot(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.plot_widget = pg.PlotWidget()
-        self.plot_widget.addLegend()
         self.cursor_line = pg.InfiniteLine(movable=True)
         self.plot_widget.addItem(self.cursor_line)
         self.unit_box = QComboBox()
         self.unit_box.addItems(["Frames", "ms"])
+        self.palette_box = QComboBox()
+        self.palette_box.addItems(list(PALETTES))
+        self.background_box = QComboBox()
+        self.background_box.addItems(list(BACKGROUNDS))
+        self.save_button = QPushButton("Save plot…")
+        # Replaceable (tests): suggested file name -> chosen path, or None when cancelled.
+        self.choose_plot_file: Callable[[str], str | None] = self._ask_plot_file
+        self.legend_list = QListWidget()  # scrolls by itself when long
+        self.legend_list.setIconSize(QSize(32, 10))
+        self.legend_panel = QWidget()
+        legend_layout = QVBoxLayout(self.legend_panel)
+        legend_layout.setContentsMargins(0, 0, 0, 0)
+        legend_layout.addWidget(QLabel("Legend"))
+        legend_layout.addWidget(self.legend_list)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.addWidget(self.plot_widget)
+        self.splitter.addWidget(self.legend_panel)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setSizes([700, 180])
         self._info = QLabel()
         self._info.setWordWrap(True)
+        bar = QHBoxLayout()
+        for caption, box in (
+            ("X axis:", self.unit_box),
+            ("Palette:", self.palette_box),
+            ("Background:", self.background_box),
+        ):
+            label = QLabel(caption)
+            label.setBuddy(box)
+            bar.addWidget(label)
+            bar.addWidget(box)
+        bar.addStretch(1)
+        bar.addWidget(self.save_button)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.unit_box)
-        layout.addWidget(self.plot_widget)
+        layout.addLayout(bar)
+        layout.addWidget(self.splitter, 1)
         layout.addWidget(self._info)
 
+        self._palette = "viridis"
+        self._background = "White"
         self._unit = "frames"
         self._items: list[tuple[PoseFileEntry, Evaluation]] = []
         self._name: str | None = None
@@ -101,6 +169,10 @@ class TracePlot(QWidget):
         self._moving_line = False
         self.cursor_line.sigPositionChanged.connect(self._on_line_moved)
         self.unit_box.currentIndexChanged.connect(self._on_unit_box)
+        self.palette_box.currentTextChanged.connect(self._on_palette_box)
+        self.background_box.currentTextChanged.connect(self._on_background_box)
+        self.save_button.clicked.connect(lambda *_: self.save_plot())
+        self._apply_background()
         self._redraw()
 
     # ---- public API ----
@@ -127,6 +199,74 @@ class TracePlot(QWidget):
 
     def x_unit(self) -> str:
         return self._unit
+
+    def palette_names(self) -> list[str]:
+        return list(PALETTES)
+
+    def palette(self) -> str:
+        return self._palette
+
+    def set_palette(self, name: str) -> None:
+        if name not in PALETTES:
+            raise ValueError(f"unknown palette {name!r}; expected one of {', '.join(PALETTES)}")
+        self._palette = name
+        self.palette_box.blockSignals(True)
+        self.palette_box.setCurrentText(name)
+        self.palette_box.blockSignals(False)
+        self._redraw()
+        self._place_line()
+
+    def background(self) -> str:
+        return self._background
+
+    def set_background(self, name: str) -> None:
+        if name not in BACKGROUNDS:
+            raise ValueError(f"unknown background {name!r}; expected one of {', '.join(BACKGROUNDS)}")
+        self._background = name
+        self.background_box.blockSignals(True)
+        self.background_box.setCurrentText(name)
+        self.background_box.blockSignals(False)
+        self._apply_background()
+        self._redraw()  # curve colours depend on the background
+        self._place_line()
+
+    def foreground_color(self) -> str:
+        """Colour of axes, text and the cursor line on the current background."""
+        return BACKGROUNDS[self._background][1]
+
+    def legend_entries(self) -> list[str]:
+        return [self.legend_list.item(i).text() for i in range(self.legend_list.count())]
+
+    def save_plot(self) -> str | None:
+        """Ask for a file (`choose_plot_file`) and write the plot as PNG, SVG or PDF by its extension (default PNG).
+
+        Returns the written path, or None when the chooser was cancelled."""
+        chosen = self.choose_plot_file("kinematics_plot.png")
+        if not chosen:
+            return None
+        path = Path(chosen)
+        ext = path.suffix.lower()
+        if ext not in (".png", ".svg", ".pdf"):
+            path = path.with_name(path.name + ".png")
+            ext = ".png"
+        item = self.plot_widget.getPlotItem()
+        if ext == ".png":
+            from pyqtgraph.exporters import ImageExporter
+
+            exporter = ImageExporter(item)
+            exporter.parameters()["width"] = max(1200, int(exporter.parameters()["width"]))
+            exporter.export(str(path))
+        else:
+            from pyqtgraph.exporters import SVGExporter
+
+            svg_path = path if ext == ".svg" else path.with_name(path.name + ".tmp.svg")
+            SVGExporter(item).export(str(svg_path))
+            if ext == ".pdf":
+                try:
+                    self._svg_to_pdf(svg_path, path)
+                finally:
+                    svg_path.unlink(missing_ok=True)
+        return str(path)
 
     def curve_labels(self) -> list[str]:
         return [c.label for c in self._curves]
@@ -194,6 +334,46 @@ class TracePlot(QWidget):
             self._cursor_frame = frame
             self.cursorMoved.emit(frame)
 
+    def _ask_plot_file(self, suggested: str) -> str | None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save plot", suggested, "PNG image (*.png);;SVG image (*.svg);;PDF document (*.pdf)"
+        )
+        return path or None
+
+    @staticmethod
+    def _svg_to_pdf(svg_path: Path, pdf_path: Path) -> None:
+        from PySide6.QtSvg import QSvgRenderer
+
+        renderer = QSvgRenderer(str(svg_path))
+        size = renderer.defaultSize()
+        writer = QPdfWriter(str(pdf_path))
+        writer.setResolution(96)
+        mm = 25.4 / 96
+        writer.setPageSize(QPageSize(QSizeF(size.width() * mm, size.height() * mm), QPageSize.Unit.Millimeter))
+        writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
+        painter = QPainter(writer)
+        try:
+            renderer.render(painter, QRectF(0, 0, size.width(), size.height()))
+        finally:
+            painter.end()
+
+    def _apply_background(self) -> None:
+        bg, fg = BACKGROUNDS[self._background]
+        self.plot_widget.setBackground(bg)
+        for side in ("left", "bottom", "top", "right"):
+            axis = self.plot_widget.getAxis(side)
+            axis.setPen(fg)
+            axis.setTextPen(fg)
+        self.cursor_line.setPen(pg.mkPen(fg, width=1))
+
+    def _on_palette_box(self, text: str) -> None:
+        if text != self._palette:
+            self.set_palette(text)
+
+    def _on_background_box(self, text: str) -> None:
+        if text != self._background:
+            self.set_background(text)
+
     def _on_unit_box(self, index: int) -> None:
         self.set_x_unit("frames" if index == 0 else "ms")
 
@@ -209,7 +389,20 @@ class TracePlot(QWidget):
         self._clear()
         self.plot_widget.getAxis("bottom").setLabel("Frame" if self._unit == "frames" else "Time (ms)")
         self._fill()
+        self._fill_legend()
         self._info.setText(self._message or self._summary)
+
+    def _fill_legend(self) -> None:
+        self.legend_list.clear()
+        styles = dict(_STYLES)
+        for c in self._curves:
+            pix = QPixmap(32, 10)
+            pix.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pix)
+            painter.setPen(pg.mkPen(c.color, width=2, style=styles[c.style]))
+            painter.drawLine(0, 5, 32, 5)
+            painter.end()
+            self.legend_list.addItem(QListWidgetItem(QIcon(pix), c.label))
 
     def _fill(self) -> None:
         name, items = self._name, self._items
@@ -248,6 +441,7 @@ class TracePlot(QWidget):
         self._summary = "\n".join(lines)
 
     def _fill_curves(self, columns: list[str], labels: list[str], family: bool) -> None:
+        colors = _gradient(self._palette, len(columns) if family else len(self._items), self._background == "Black")
         for fi, (label, (entry, ev)) in enumerate(zip(labels, self._items)):
             fps = float(entry.fps) if entry.fps else 1000.0
             for ci, col in enumerate(columns):
@@ -256,7 +450,7 @@ class TracePlot(QWidget):
                 y = np.asarray(ev.traces[col], dtype=float)
                 if ev.value_types.get(col) is ValueType.ANGLE:
                     y = _unwrap(y)
-                color = _PALETTE[(ci if family else fi) % len(_PALETTE)]
+                color = colors[ci if family else fi]
                 style, qstyle = _STYLES[(fi if family else 0) % len(_STYLES)]
                 curve_label = f"{label}: {col}"
                 item = pg.PlotDataItem(
