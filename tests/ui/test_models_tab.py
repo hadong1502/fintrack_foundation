@@ -195,4 +195,4 @@ def test_main_window_with_library_keeps_tab_titles(qtbot, tmp_path):
     window = MainWindow(library=_library(tmp_path, "m1"))
     qtbot.addWidget(window)
     tabs = window.tabs
-    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Annotate", "Fine-tune", "Models", "Settings"]
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Annotate", "Fine-tune", "Models", "Settings", "Kinematics"]
