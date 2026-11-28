@@ -160,7 +160,7 @@ def test_error_span_is_not_selected_in_the_field_being_edited(qtbot, tmp_path):
     qtbot.waitUntil(lambda: QApplication.activeWindow() is window, timeout=WAIT)
     table = window.kinematics_tab.table
     row = table.add_row("")
-    edit = table.table.cellWidget(row, 0)
+    edit = table.table.cellWidget(row, 1)  # UX round (user decision): Formula is the second column
     edit.setFocus()
     qtbot.waitUntil(edit.hasFocus, timeout=WAIT)
     qtbot.keyClicks(edit, "x = p_t6 + p_sb")

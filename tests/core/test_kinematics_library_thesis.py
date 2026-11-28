@@ -138,7 +138,7 @@ def _got(traces: dict, names) -> np.ndarray:
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_theta_matches_thesis(shape, rot):
     p = _pose_and_points(shape, rot)
-    got = _got(_pose_traces(shape, rot, "Segmented tail angle θ_i"), [f"theta_{i}" for i in range(1, 10)])
+    got = _got(_pose_traces(shape, rot, "Segmented tail angle"), [f"theta_{i}" for i in range(1, 10)])
     expected = np.array([-thesis_theta(p, i) for i in range(1, 10)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=ANGLE_TOL)
 
@@ -146,7 +146,7 @@ def test_theta_matches_thesis(shape, rot):
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_gamma_matches_thesis(shape, rot):
     p = _pose_and_points(shape, rot)
-    got = _got(_pose_traces(shape, rot, "Local segment angle γ_i"), [f"gamma_{i}" for i in range(1, 10)])
+    got = _got(_pose_traces(shape, rot, "Local segment angle"), [f"gamma_{i}" for i in range(1, 10)])
     expected = np.array([-thesis_gamma(p, i) for i in range(1, 10)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=ANGLE_TOL)
 
@@ -154,7 +154,7 @@ def test_gamma_matches_thesis(shape, rot):
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_phi_matches_thesis_shifted(shape, rot):
     p = _pose_and_points(shape, rot)
-    got = _got(_pose_traces(shape, rot, "Inter-segment angle φ_i"), [f"phi_{i}" for i in range(1, 10)])
+    got = _got(_pose_traces(shape, rot, "Inter-segment angle"), [f"phi_{i}" for i in range(1, 10)])
     expected = np.array([-thesis_theta(p, 1)] + [-thesis_phi(p, i) for i in range(1, 9)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=ANGLE_TOL)
 
@@ -162,7 +162,7 @@ def test_phi_matches_thesis_shifted(shape, rot):
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_Phi_matches_thesis_code(shape, rot):
     p = _pose_and_points(shape, rot)
-    got = _got(_pose_traces(shape, rot, "Cumulative tail angle Φ_i"), [f"Phi_{k}" for k in range(1, 10)])
+    got = _got(_pose_traces(shape, rot, "Cumulative tail angle"), [f"Phi_{k}" for k in range(1, 10)])
     expected = np.array([-thesis_Phi(p, k) for k in range(1, 10)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=ANGLE_TOL)
 
@@ -170,26 +170,29 @@ def test_Phi_matches_thesis_code(shape, rot):
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_Phi_tot_matches_thesis(shape, rot):
     p = _pose_and_points(shape, rot)
-    got = _pose_traces(shape, rot, "Total cumulative tail angle Φ_tot")["Phi_tot"][0]
+    got = _pose_traces(shape, rot, "Total cumulative tail angle")["Phi_tot"][0]
     np.testing.assert_allclose(got, -thesis_Phi_tot(p), rtol=0, atol=ANGLE_TOL)
 
 
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_L_matches_thesis(shape, rot):
     p = _pose_and_points(shape, rot)
-    got = _pose_traces(shape, rot, "Tail length L")["L"][0]
+    got = _pose_traces(shape, rot, "Tail length")["L"][0]
     np.testing.assert_allclose(got, thesis_L(p), rtol=L_RTOL, atol=0)
 
 
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_D_matches_thesis(shape, rot):
     p = _pose_and_points(shape, rot)
-    got = _got(_pose_traces(shape, rot, "Lateral tail position D_i"), [f"D_{i}" for i in range(1, 10)])
+    got = _got(_pose_traces(shape, rot, "Lateral tail position"), [f"D_{i}" for i in range(1, 10)])
     expected = np.array([-thesis_D(p, i) for i in range(1, 10)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=ANGLE_TOL)
 
 
-GROUP_TITLES = ("Mid-tail θ", "Distal-tail θ", "Mid-tail γ", "Distal-tail γ", "Mid-tail φ", "Distal-tail φ")
+GROUP_TITLES = (
+    "Mid-tail segmented tail angle", "Distal-tail segmented tail angle", "Mid-tail local segment angle",
+    "Distal-tail local segment angle", "Mid-tail inter-segment angle", "Distal-tail inter-segment angle",
+)
 GROUP_NAMES = ("theta_mid", "theta_distal", "gamma_mid", "gamma_distal", "phi_mid", "phi_distal")
 
 
@@ -215,7 +218,7 @@ def test_groups_match_thesis(shape, rot):
 
 @pytest.mark.parametrize(("shape", "rot"), POSES, ids=POSE_IDS)
 def test_Phi_equals_gamma_wrapped(shape, rot):
-    traces = _pose_traces(shape, rot, "Cumulative tail angle Φ_i", "Local segment angle γ_i")
+    traces = _pose_traces(shape, rot, "Cumulative tail angle", "Local segment angle")
     Phi = _got(traces, [f"Phi_{i}" for i in range(1, 10)])
     gamma = _got(traces, [f"gamma_{i}" for i in range(1, 10)])
     diff = np.mod(Phi - gamma + 180.0, 360.0) - 180.0  # equal modulo 360, robust at the +-180 boundary
@@ -240,12 +243,13 @@ def _thesis_series(track, f) -> np.ndarray:
 
 # fintrack d-variable, its library entry, and the thesis series it maps to (same mapping as the value tests).
 VELOCITY_CASES = {
-    "dtheta_6": ("Angular velocity of θ_i", lambda p: thesis_theta(p, 6)),
-    "dgamma_6": ("Angular velocity of γ_i", lambda p: thesis_gamma(p, 6)),
-    "dphi_6": ("Angular velocity of φ_i", lambda p: thesis_phi(p, 5)),
-    "dPhi_6": ("Angular velocity of Φ_i", lambda p: thesis_Phi(p, 6)),
-    "dPhi_tot": ("Angular velocity of Φ_tot", thesis_Phi_tot),
-    "dtheta_mid": ("Angular velocity of mid-tail θ", lambda p: float(np.mean([thesis_theta(p, k) for k in range(4, 7)]))),
+    "dtheta_6": ("Angular velocity of segmented tail angle", lambda p: thesis_theta(p, 6)),
+    "dgamma_6": ("Angular velocity of local segment angle", lambda p: thesis_gamma(p, 6)),
+    "dphi_6": ("Angular velocity of inter-segment angle", lambda p: thesis_phi(p, 5)),
+    "dPhi_6": ("Angular velocity of cumulative tail angle", lambda p: thesis_Phi(p, 6)),
+    "dPhi_tot": ("Angular velocity of total cumulative tail angle", thesis_Phi_tot),
+    "dtheta_mid": ("Angular velocity of mid-tail segmented tail angle",
+                   lambda p: float(np.mean([thesis_theta(p, k) for k in range(4, 7)]))),
 }
 
 

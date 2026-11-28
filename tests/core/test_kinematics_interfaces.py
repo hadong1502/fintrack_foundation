@@ -206,7 +206,8 @@ def test_evaluation_constructs_with_catalogue_fields():
 
 def test_library_entry_constructs_with_catalogue_fields():
     k = _k()
-    le = k.LibraryEntry(title="t", definitions=(k.Definition("a = p_sb"),), description="d", thesis_note="n")
+    # UX round (user decision): LibraryEntry.thesis_note is removed
+    le = k.LibraryEntry(title="t", definitions=(k.Definition("a = p_sb"),), description="d")
     assert le.title == "t"
 
 

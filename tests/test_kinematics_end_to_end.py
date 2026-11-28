@@ -59,9 +59,11 @@ def test_whole_kinematics_flow_from_run_output_to_export_and_reopen(qtbot, tmp_p
     folder = tmp_path / "exported"
     tab.choose_export_folder = lambda suggested: str(folder)
     written = tab.export()
-    assert sorted(p.name for p in written) == ["fish_kinematics.csv", "fish_kinematics.json", "kinematics_summary.csv"]
-    assert sorted(p.name for p in folder.iterdir()) == [
-        "fish_kinematics.csv", "fish_kinematics.json", "kinematics_summary.csv"]
+    # UX round (user decision): Export also writes the variable list
+    expected = ["fish_kinematics.csv", "fish_kinematics.json", "kinematics_summary.csv", "kinematics_variables.csv",
+                "kinematics_variables.fintrack-vars"]
+    assert sorted(p.name for p in written) == expected
+    assert sorted(p.name for p in folder.iterdir()) == expected
     table = pd.read_csv(folder / "fish_kinematics.csv")
     expected_cols = [f"theta_{i}" for i in range(1, 10)] + ["L"] + [f"D_{i}" for i in range(1, 10)]
     assert all(c in table.columns for c in expected_cols)

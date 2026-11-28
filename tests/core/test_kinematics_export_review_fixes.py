@@ -105,13 +105,13 @@ def test_stems_never_collide_with_generated_suffixes(tmp_path):
     items = [_item(tmp_path / "d1" / "a.h5"), _item(tmp_path / "d2" / "a.h5"), _item(tmp_path / "d3" / "a_2.h5")]
     paths = export_kinematics(items, SET, tmp_path / "out")
     assert _written_csvs(tmp_path / "out") == ["a_2_2_kinematics.csv", "a_2_kinematics.csv", "a_kinematics.csv"]
-    assert len({p.name.lower() for p in paths}) == len(paths) == 7
+    assert len({p.name.lower() for p in paths}) == len(paths) == 9  # UX round: + the two variable list files
 
 
 def test_stems_differing_only_in_case_do_not_collide(tmp_path):
     items = [_item(tmp_path / "d1" / "Fish.h5"), _item(tmp_path / "d2" / "fish.h5")]
     paths = export_kinematics(items, SET, tmp_path / "out")
-    assert len({p.name.lower() for p in paths}) == len(paths) == 5
+    assert len({p.name.lower() for p in paths}) == len(paths) == 7  # UX round: + the two variable list files
     assert len(list((tmp_path / "out").glob("*_kinematics.csv"))) == 2
 
 

@@ -187,9 +187,10 @@ def test_a_clean_kinematics_section_has_no_error(tmp_path):
 
 
 def test_library_descriptions_say_inter_segment_angles_not_joint_angles():
+    # UX round (user decision): the Notes are the brief's plain sentences, so the glossary term lives in the Names
     descriptions = [e.description for e in library()]
     assert [d for d in descriptions if "joint angle" in d.lower()] == []
-    assert sum("inter-segment angles" in d for d in descriptions) == 2
+    assert sum("inter-segment angle" in e.title.lower() for e in library()) == 6
 
 
 # --- item 19: the dead stubs module is gone -------------------------------------------------------------------------
