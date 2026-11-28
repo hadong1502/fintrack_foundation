@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fintrack.ui.kinematics.flow_layout import FlowLayout
 from fintrack.core.errors import FintrackError
 from fintrack.core.kinematics import (
     Definition,
@@ -118,7 +119,7 @@ class VariableTable(QWidget):
         self.show_function_help: Callable[[], None] = self._open_function_help
         self._help_dialog: FunctionHelpDialog | None = None
 
-        buttons = QHBoxLayout()
+        buttons = FlowLayout()
         for b in (self.add_button, self.delete_button, self.up_button, self.down_button, self.save_button,
                   self.load_button, self.library_button, self.help_button):
             buttons.addWidget(b)
@@ -281,6 +282,17 @@ class VariableTable(QWidget):
         if row is None or row >= len(self._row_checks) or self._row_checks[row] is None:
             return None
         return self._row_checks[row].name
+
+    def flush(self) -> None:
+        """Run any edit still waiting in its delay now (called when the tab or window closes)."""
+        if self._timer.isActive():
+            self.check_now()
+        elif self._save_timer.isActive():
+            self._save_project()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.flush()
+        super().closeEvent(event)
 
     # ----- checking
     def check_now(self) -> None:

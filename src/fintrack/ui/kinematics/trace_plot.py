@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fintrack.ui.kinematics.flow_layout import FlowLayout
 from fintrack.core.kinematics import PoseFileEntry
 from fintrack.core.kinematics.types import Evaluation, ValueType
 
@@ -45,6 +46,16 @@ BACKGROUNDS = {"White": ("#ffffff", "#000000"), "Black": ("#000000", "#ffffff")}
 _COOLWARM = ((59, 76, 192), (221, 221, 221), (180, 4, 38))  # Moreland's cool-warm endpoints and midpoint
 _STYLES = (("solid", Qt.PenStyle.SolidLine), ("dash", Qt.PenStyle.DashLine), ("dot", Qt.PenStyle.DotLine))
 _FAMILY_RE = re.compile(r"_(\d+)$")
+
+
+def _together(*widgets: QWidget) -> QWidget:
+    """Widgets that stay on one line together (a caption and its control)."""
+    box = QWidget()
+    lay = QHBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    for w in widgets:
+        lay.addWidget(w)
+    return box
 
 
 @dataclass
@@ -139,7 +150,11 @@ class TracePlot(QWidget):
         self.splitter.setSizes([700, 180])
         self._info = QLabel()
         self._info.setWordWrap(True)
-        bar = QHBoxLayout()
+        self.save_label = QLabel()  # where the plot was saved, or why it could not be
+        self.save_label.setWordWrap(True)
+        # Replaceable (tests): (text, ok) -> shown to the user.
+        self.show_save_message: Callable[[str, bool], None] = self._show_save_message
+        bar = FlowLayout()
         for caption, box in (
             ("X axis:", self.unit_box),
             ("Palette:", self.palette_box),
@@ -147,13 +162,12 @@ class TracePlot(QWidget):
         ):
             label = QLabel(caption)
             label.setBuddy(box)
-            bar.addWidget(label)
-            bar.addWidget(box)
-        bar.addStretch(1)
+            bar.addWidget(_together(label, box))
         bar.addWidget(self.save_button)
         layout = QVBoxLayout(self)
         layout.addLayout(bar)
         layout.addWidget(self.splitter, 1)
+        layout.addWidget(self.save_label)
         layout.addWidget(self._info)
 
         self._palette = "viridis"
@@ -249,6 +263,19 @@ class TracePlot(QWidget):
         if ext not in (".png", ".svg", ".pdf"):
             path = path.with_name(path.name + ".png")
             ext = ".png"
+        try:
+            self._write_plot(path, ext)
+        except Exception as e:  # noqa: BLE001  # nothing may escape the Qt slot
+            self.show_save_message(f"Couldn't save the plot to {path}: {e}", False)
+            return None
+        self.show_save_message(f"Saved the plot to {path}", True)
+        return str(path)
+
+    def _show_save_message(self, text: str, ok: bool) -> None:
+        self.save_label.setStyleSheet("" if ok else "color: #c81e1e;")
+        self.save_label.setText(text)
+
+    def _write_plot(self, path: Path, ext: str) -> None:
         item = self.plot_widget.getPlotItem()
         # A legend only for the export (same labels/colours/styles as the side legend); the screen is unchanged.
         legend = pg.LegendItem(offset=(-10, 10), labelTextColor=self.foreground_color())
@@ -260,9 +287,12 @@ class TracePlot(QWidget):
         finally:
             for c in self._curves:
                 legend.removeItem(c.item)
+            try:  # the anchor connected itself to the view box; undo that
+                item.vb.geometryChanged.disconnect(legend._GraphicsWidgetAnchor__geometryChanged)
+            except Exception:  # noqa: BLE001
+                pass
             if legend.scene() is not None:  # (setParentItem(None) would try to re-anchor and raise)
                 legend.scene().removeItem(legend)
-        return str(path)
 
     def _export(self, item, path: Path, ext: str) -> None:
         if ext == ".png":
@@ -271,6 +301,9 @@ class TracePlot(QWidget):
             exporter = ImageExporter(item)
             exporter.parameters()["width"] = max(1200, int(exporter.parameters()["width"]))
             exporter.export(str(path))
+            if not path.is_file() or path.stat().st_size == 0:  # QImage.save's failure is not reported by pyqtgraph
+                path.unlink(missing_ok=True)
+                raise OSError("the file could not be written")
         else:
             from pyqtgraph.exporters import SVGExporter
 
@@ -279,6 +312,9 @@ class TracePlot(QWidget):
             if ext == ".pdf":
                 try:
                     self._svg_to_pdf(svg_path, path)
+                    if not path.is_file() or path.stat().st_size == 0:
+                        path.unlink(missing_ok=True)
+                        raise OSError("the file could not be written")
                 finally:
                     svg_path.unlink(missing_ok=True)
 

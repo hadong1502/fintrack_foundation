@@ -133,6 +133,11 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self._job_timer.stop()
+        if self.kinematics_tab is not None:
+            try:
+                self.kinematics_tab.flush()
+            except Exception:  # noqa: BLE001  # closing must go on
+                pass
         try:
             self.jobs.shutdown()
             run_panel = None if self.annotate_workspace is None else self.annotate_workspace.run_panel
