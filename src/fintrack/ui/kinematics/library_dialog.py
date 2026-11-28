@@ -21,8 +21,7 @@ from fintrack.core.kinematics.types import LibraryEntry
 
 
 class LibraryDialog(QDialog):
-    """Checkable list of library titles on the left; the selected entry's formulas, description and thesis note
-    on the right."""
+    """Checkable list of library Names on the left; the selected entry's Name, formula rows and Note on the right."""
 
     def __init__(self, entries: Sequence[LibraryEntry], parent: QWidget | None = None):
         super().__init__(parent)
@@ -39,18 +38,21 @@ class LibraryDialog(QDialog):
         self.formula_text = QPlainTextEdit()
         self.formula_text.setReadOnly(True)
         self.formula_text.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.description_label = QLabel()
+        self.name_label = QLabel()
+        self.name_label.setWordWrap(True)
+        font = self.name_label.font()
+        font.setBold(True)
+        self.name_label.setFont(font)
+        self.description_label = QLabel()  # the entry's Note
         self.description_label.setWordWrap(True)
-        self.thesis_label = QLabel()
-        self.thesis_label.setWordWrap(True)
 
         right = QVBoxLayout()
+        right.addWidget(QLabel("Name"))
+        right.addWidget(self.name_label)
         right.addWidget(QLabel("Formulas"))
         right.addWidget(self.formula_text, 1)
-        right.addWidget(QLabel("What it means"))
+        right.addWidget(QLabel("Note"))
         right.addWidget(self.description_label)
-        right.addWidget(QLabel("Relation to the thesis"))
-        right.addWidget(self.thesis_label)
         right.addStretch(1)
 
         body = QHBoxLayout()
@@ -62,7 +64,8 @@ class LibraryDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Tick the variables to add. They become ordinary rows you can edit."))
+        layout.addWidget(QLabel("Tick the variables to add. They become ordinary rows you can edit, with this Name "
+                                "and Note."))
         layout.addLayout(body, 1)
         layout.addWidget(buttons)
         self.resize(780, 520)
@@ -80,8 +83,8 @@ class LibraryDialog(QDialog):
             return
         entry = self._entries[index]
         self.formula_text.setPlainText("\n".join(d.text for d in entry.definitions))
+        self.name_label.setText(entry.title)
         self.description_label.setText(entry.description)
-        self.thesis_label.setText(entry.thesis_note)
 
     def set_checked(self, index: int, on: bool) -> None:
         self.entry_list.item(index).setCheckState(Qt.Checked if on else Qt.Unchecked)

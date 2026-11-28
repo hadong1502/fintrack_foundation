@@ -1,7 +1,8 @@
 """VariableTable: the editable variable table of the Kinematics tab (#16, ticket #20).
 
-One QLineEdit per row holds the definition text. Edits restart a single-shot timer; when it fires the whole set is
-compiled, the Status/Type/Unit cells are updated and the set is saved to the project.
+Columns: Name | Formula | Status | Type | Unit | Note. Name, Formula and Note are QLineEdits. Formula edits restart a
+single-shot timer; when it fires the whole set is compiled, the Status/Type/Unit cells are updated and the set is saved
+to the project. Name and Note edits are only saved (after the same delay); they never re-check the formulas.
 """
 
 from __future__ import annotations
@@ -38,15 +39,20 @@ from fintrack.core.kinematics import (
     save_variable_set,
 )
 from fintrack.core.kinematics.language import FormulaError, parse_definition
+from fintrack.ui.kinematics.function_help import FunctionHelpDialog
 from fintrack.ui.kinematics.library_dialog import LibraryDialog
 
 if TYPE_CHECKING:
     from fintrack.core import Project
     from fintrack.core.kinematics import CompiledSet
 
-_COL_DEF, _COL_STATUS, _COL_TYPE, _COL_UNIT = range(4)
+_COL_NAME, _COL_DEF, _COL_STATUS, _COL_TYPE, _COL_UNIT, _COL_NOTE = range(6)
+_HEADERS = ["Name", "Formula", "Status", "Type", "Unit", "Note"]
+_EDIT_COLS = (_COL_NAME, _COL_DEF, _COL_NOTE)
+_ITEM_COLS = (_COL_STATUS, _COL_TYPE, _COL_UNIT)
 _OK = "✓"
 _PINNED_TINT = QColor(225, 235, 250)
+_TINTED_FG = QColor(0, 0, 0)  # text on the light pinned/error tints stays black, whatever the theme
 _ERROR_FG = QColor(200, 30, 30)
 _ERROR_BG = QColor(255, 235, 235)
 _TYPE_WORDS = {
@@ -76,17 +82,21 @@ class VariableTable(QWidget):
         self._last_selected_name: str | None = None
         self._spans: dict[int, tuple[int, int]] = {}  # row -> error span drawn in its line edit
 
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Definition", "Status", "Type", "Unit"])
+        self.table = QTableWidget(0, len(_HEADERS))
+        self.table.setHorizontalHeaderLabels(_HEADERS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         header = self.table.horizontalHeader()
+        header.setSectionResizeMode(_COL_NAME, QHeaderView.Interactive)
         header.setSectionResizeMode(_COL_DEF, QHeaderView.Stretch)
         header.setSectionResizeMode(_COL_STATUS, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(_COL_TYPE, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(_COL_UNIT, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(_COL_NOTE, QHeaderView.Interactive)
+        self.table.setColumnWidth(_COL_NAME, 140)
+        self.table.setColumnWidth(_COL_NOTE, 200)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
 
         self.choose_library_entries: Callable = self._dialog_choose_library_entries
@@ -102,10 +112,15 @@ class VariableTable(QWidget):
         self.save_button = QPushButton("Save")
         self.load_button = QPushButton("Load")
         self.library_button = QPushButton("From library…")
+        self.help_button = QPushButton("?")
+        self.help_button.setToolTip("Functions you can use in a formula, with examples")
+        self.help_button.setFixedWidth(self.help_button.fontMetrics().horizontalAdvance("?") + 24)
+        self.show_function_help: Callable[[], None] = self._open_function_help
+        self._help_dialog: FunctionHelpDialog | None = None
 
         buttons = QHBoxLayout()
         for b in (self.add_button, self.delete_button, self.up_button, self.down_button, self.save_button,
-                  self.load_button, self.library_button):
+                  self.load_button, self.library_button, self.help_button):
             buttons.addWidget(b)
         layout = QVBoxLayout(self)
         layout.addWidget(self.table, 1)
@@ -120,10 +135,14 @@ class VariableTable(QWidget):
         self.save_button.clicked.connect(self._save_clicked)
         self.load_button.clicked.connect(self._load_clicked)
         self.library_button.clicked.connect(self._library_clicked)
+        self.help_button.clicked.connect(lambda: self.show_function_help())
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.check_now)
+        self._save_timer = QTimer(self)  # Name/Note edits: save only, no re-check
+        self._save_timer.setSingleShot(True)
+        self._save_timer.timeout.connect(self._save_project)
 
         self._rebuild(self.project.kinematics_state().variable_set.definitions)
         self.check_now()
@@ -131,7 +150,10 @@ class VariableTable(QWidget):
 
     # ----- reading
     def variable_set(self) -> VariableSet:
-        return VariableSet(tuple(Definition(self.row_text(i), self._pinned[i]) for i in range(self.row_count())))
+        return VariableSet(tuple(
+            Definition(self.row_text(i), self._pinned[i], label=self.row_label(i), note=self.row_note(i))
+            for i in range(self.row_count())
+        ))
 
     def compiled(self) -> CompiledSet:
         assert self._compiled is not None
@@ -142,6 +164,13 @@ class VariableTable(QWidget):
 
     def row_text(self, row: int) -> str:
         return self._edit(row).text()
+
+    def row_label(self, row: int) -> str:
+        """The row's Name (free text)."""
+        return self._edit(row, _COL_NAME).text()
+
+    def row_note(self, row: int) -> str:
+        return self._edit(row, _COL_NOTE).text()
 
     def status_text(self, row: int) -> str:
         return self.table.item(row, _COL_STATUS).text()
@@ -162,6 +191,18 @@ class VariableTable(QWidget):
         if edit.text() != text:
             edit.setText(text)  # textEdited is not emitted for programmatic changes
         self._schedule_check(row)
+
+    def set_row_label(self, row: int, text: str) -> None:
+        self._set_free_text(row, _COL_NAME, text)
+
+    def set_row_note(self, row: int, text: str) -> None:
+        self._set_free_text(row, _COL_NOTE, text)
+
+    def _set_free_text(self, row: int, col: int, text: str) -> None:
+        edit = self._edit(row, col)
+        if edit.text() != text:
+            edit.setText(text)
+        self._save_timer.start(self.CHECK_DELAY_MS)
 
     def add_row(self, text: str = "") -> int:
         defs = self.variable_set().definitions + (Definition(text),)
@@ -185,7 +226,7 @@ class VariableTable(QWidget):
                         skipped.append(name)
                     continue
                 defined.add(name)
-                defs.append(Definition(d.text))
+                defs.append(Definition(d.text, label=d.label, note=d.note))
                 added += 1
         if added:
             self._rebuild(defs, self._row_checks + [None] * added)
@@ -250,12 +291,18 @@ class VariableTable(QWidget):
         self._row_checks = list(compiled.checks)
         for row, check in enumerate(compiled.checks):
             self._show_check(row, check)
+        self._save_project(variable_set)
+        self._emit_selection_if_changed()
+        self.variableSetChanged.emit(compiled)
+
+    def _save_project(self, variable_set: VariableSet | None = None) -> None:
+        self._save_timer.stop()
+        if variable_set is None:
+            variable_set = self.variable_set()
         try:
             self.project.set_kinematics_state(replace(self.project.kinematics_state(), variable_set=variable_set))
         except (OSError, FintrackError) as e:
             self.error_label.setText(f"Couldn't save the project: {e}")
-        self._emit_selection_if_changed()
-        self.variableSetChanged.emit(compiled)
 
     def _show_check(self, row: int, check) -> None:
         status = self.table.item(row, _COL_STATUS)
@@ -264,29 +311,34 @@ class VariableTable(QWidget):
         if check.ok:
             status.setText(_OK)
             status.setToolTip("")
-            status.setForeground(QBrush())
             kind.setText(self._type_label(check))
             unit.setText(check.unit)
             tint = _PINNED_TINT if self._pinned[row] else None
         else:
             status.setText(check.message)
             status.setToolTip(check.message)
-            status.setForeground(QBrush(_ERROR_FG))
             kind.setText("")
             unit.setText("")
             tint = _ERROR_BG
-        for col in (_COL_STATUS, _COL_TYPE, _COL_UNIT):
-            self.table.item(row, col).setBackground(QBrush(tint) if tint else QBrush())
-        self._edit(row).setStyleSheet(self._edit_style(self._pinned[row], not check.ok))
+        self._paint_row(row, tint, error=not check.ok)
         self._highlight_error_span(row, None if check.ok else check.span)
 
+    def _paint_row(self, row: int, tint: QColor | None, error: bool = False) -> None:
+        """Background ``tint`` (None = the theme's) with black text on it; an error's status text is red."""
+        fg = QBrush(_TINTED_FG) if tint is not None else QBrush()
+        for col in _ITEM_COLS:
+            item = self.table.item(row, col)
+            item.setBackground(QBrush(tint) if tint is not None else QBrush())
+            item.setForeground(QBrush(_ERROR_FG) if error and col == _COL_STATUS else fg)
+        style = self._edit_style(tint)
+        for col in _EDIT_COLS:
+            self._edit(row, col).setStyleSheet(style)
+
     @staticmethod
-    def _edit_style(pinned: bool, error: bool) -> str:
-        if error:
-            return f"QLineEdit {{ background: {_ERROR_BG.name()}; }}"
-        if pinned:
-            return f"QLineEdit {{ background: {_PINNED_TINT.name()}; }}"
-        return ""
+    def _edit_style(tint: QColor | None) -> str:
+        if tint is None:
+            return ""
+        return f"QLineEdit {{ background: {tint.name()}; color: {_TINTED_FG.name()}; }}"
 
     @staticmethod
     def _type_label(check) -> str:
@@ -345,6 +397,13 @@ class VariableTable(QWidget):
         self.check_now()
         return True
 
+    def _open_function_help(self) -> None:
+        if self._help_dialog is None:
+            self._help_dialog = FunctionHelpDialog(self)
+        self._help_dialog.show()
+        self._help_dialog.raise_()
+        self._help_dialog.activateWindow()
+
     def _dialog_choose_library_entries(self, entries):
         dialog = LibraryDialog(entries, self)
         try:
@@ -379,8 +438,8 @@ class VariableTable(QWidget):
             self.load_from(path)
 
     # ----- internals
-    def _edit(self, row: int) -> QLineEdit:
-        return self.table.cellWidget(row, _COL_DEF)
+    def _edit(self, row: int, col: int = _COL_DEF) -> QLineEdit:
+        return self.table.cellWidget(row, col)
 
     def _rebuild(self, definitions, checks=None) -> None:
         self.library_message.setText("")
@@ -391,18 +450,22 @@ class VariableTable(QWidget):
             self._pinned = [d.pinned for d in definitions]
             self._spans = {}
             for row, d in enumerate(definitions):
-                edit = QLineEdit(d.text)
-                edit.setFrame(False)
-                edit.installEventFilter(self)
-                edit.textEdited.connect(lambda _t, e=edit: self._edited(e))
-                edit.setStyleSheet(self._edit_style(d.pinned, False))
-                self.table.setCellWidget(row, _COL_DEF, edit)
-                for col in (_COL_STATUS, _COL_TYPE, _COL_UNIT):
+                for col, text in ((_COL_NAME, d.label), (_COL_DEF, d.text), (_COL_NOTE, d.note)):
+                    edit = QLineEdit(text)
+                    edit.setFrame(False)
+                    edit.installEventFilter(self)
+                    if col == _COL_DEF:
+                        edit.textEdited.connect(lambda _t, e=edit: self._edited(e))
+                    else:
+                        edit.setToolTip("Your own name for this row" if col == _COL_NAME
+                                        else "Anything you want to remember about this row")
+                        edit.textEdited.connect(lambda _t: self._save_timer.start(self.CHECK_DELAY_MS))
+                    self.table.setCellWidget(row, col, edit)
+                for col in _ITEM_COLS:
                     item = QTableWidgetItem("")
                     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                    if d.pinned:
-                        item.setBackground(QBrush(_PINNED_TINT))
                     self.table.setItem(row, col, item)
+                self._paint_row(row, _PINNED_TINT if d.pinned else None)
         finally:
             self._building = False
         self._row_checks = list(checks) if checks is not None else [None] * len(definitions)
@@ -411,9 +474,9 @@ class VariableTable(QWidget):
                 self._show_check(row, check)
         self._update_buttons()
 
-    def _row_of(self, edit: QObject) -> int:
+    def _row_of(self, edit: QObject, cols=(_COL_DEF,)) -> int:
         for row in range(self.row_count()):
-            if self._edit(row) is edit:
+            if any(self._edit(row, col) is edit for col in cols):
                 return row
         return -1
 
@@ -424,7 +487,7 @@ class VariableTable(QWidget):
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.FocusIn and isinstance(obj, QLineEdit):
-            row = self._row_of(obj)
+            row = self._row_of(obj, _EDIT_COLS)
             if row >= 0 and row != self.selected_row():
                 self.select_row(row)
         return super().eventFilter(obj, event)

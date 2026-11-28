@@ -75,8 +75,8 @@ def test_name_and_note_are_saved_with_the_project(qtbot, tmp_path):
     row = table.add_row(FAMILY)
     table.set_row_label(row, "Tail swing")
     table.set_row_note(row, "My note")
-    qtbot.waitUntil(lambda: window.project.kinematics_state().variable_set.definitions[row].note == "My note",
-                    timeout=WAIT)
+    qtbot.waitUntil(lambda: [d.note for d in window.project.kinematics_state().variable_set.definitions][row:]
+                    == ["My note"], timeout=WAIT)
     window.close()
     window.project.close()
     again = _open(qtbot, Project.open(tmp_path / "p")).kinematics_tab.table
