@@ -94,6 +94,14 @@ class KinematicsTab(QWidget):
         self._request_preview()
         self._wire_sketch()
 
+    def flush(self) -> None:
+        """Save edits still waiting in the table's delay."""
+        self.table.flush()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.flush()
+        super().closeEvent(event)
+
     def _wire_sketch(self) -> None:
         self.table.variableSetChanged.connect(self._sketch_variable_set)
         self.table.selectionChanged.connect(self.sketch.set_selected)

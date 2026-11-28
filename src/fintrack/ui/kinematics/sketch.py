@@ -806,6 +806,11 @@ class FishSketch(QWidget):
 
     # --- scene: screen geometry, hover targets, key and labels ---------------------------------------------------
 
+    def drawing_rect(self) -> QRectF:
+        """The part of the widget below the control bar, where the sketch is drawn."""
+        top = float(max(self._bar.geometry().bottom() + 1, 0))
+        return QRectF(0.0, top, float(self.width()), max(float(self.height()) - top, 0.0))
+
     def _bar_bottom(self) -> float:
         return 4.0 + float(self._bar.sizeHint().height())
 
@@ -1049,6 +1054,12 @@ class FishSketch(QWidget):
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        try:
+            self._mouse_move(event)
+        except Exception:  # an event handler must never raise into Qt  # noqa: BLE001
+            pass
+
+    def _mouse_move(self, event) -> None:
         pos = event.position()
         if self._drag is not None and event.buttons() & Qt.LeftButton:
             delta = pos - self._drag
@@ -1072,11 +1083,14 @@ class FishSketch(QWidget):
         event.accept()
 
     def wheelEvent(self, event) -> None:  # noqa: N802
-        steps = event.angleDelta().y() / 120.0
-        if steps == 0:
-            event.ignore()
-            return
-        self._zoom_about(event.position(), ZOOM_STEP**steps)
+        try:
+            steps = event.angleDelta().y() / 120.0
+            if steps == 0:
+                event.ignore()
+                return
+            self._zoom_about(event.position(), ZOOM_STEP**steps)
+        except Exception:  # an event handler must never raise into Qt  # noqa: BLE001
+            pass
         event.accept()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
@@ -1224,7 +1238,10 @@ class FishSketch(QWidget):
         if d is not None:
             reach = 4.0 * (self.width() + self.height()) + float(np.hypot(*self._pan))
             painter.setPen(QPen(color, 1.0, Qt.DashDotLine))
+            painter.save()
+            painter.setClipRect(self.drawing_rect())  # not through the control bar
             painter.drawLine(_qp(xy[0] - d * reach), _qp(xy[0] + d * reach))
+            painter.restore()
         self._arrow(painter, xy[0], xy[1], QPen(color, 2.0), 8.0)
         painter.setPen(QPen(color, 1.4))  # the origin: a small cross on the swim bladder
         for v in (np.array([5.0, 0.0]), np.array([0.0, 5.0])):

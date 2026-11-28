@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -16,8 +16,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
-    QLayout,
-    QLayoutItem,
     QSizePolicy,
     QLabel,
     QPushButton,
@@ -26,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fintrack.ui.kinematics.flow_layout import FlowLayout
 from fintrack.core.kinematics import (
     PoseFileEntry,
     PoseFileError,
@@ -50,70 +49,6 @@ def _ordered(window: tuple[int, int] | None) -> tuple[int, int] | None:
         return None
     a, b = int(window[0]), int(window[1])
     return (a, b) if a <= b else (b, a)
-
-
-class FlowLayout(QLayout):
-    """Lays items left to right and wraps them onto more lines as the width shrinks (height-for-width). An item wider
-    than the layout is squeezed to the layout's width (a wrapping label then wraps inside it)."""
-
-    def __init__(self, parent: QWidget | None = None, spacing: int = 6):
-        super().__init__(parent)
-        self._items: list[QLayoutItem] = []
-        self._gap = spacing
-        self.setContentsMargins(0, 0, 0, 0)
-
-    def addItem(self, item: QLayoutItem) -> None:
-        self._items.append(item)
-
-    def count(self) -> int:
-        return len(self._items)
-
-    def itemAt(self, index: int) -> QLayoutItem | None:
-        return self._items[index] if 0 <= index < len(self._items) else None
-
-    def takeAt(self, index: int) -> QLayoutItem | None:
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
-
-    def expandingDirections(self) -> Qt.Orientation:
-        return Qt.Orientation(0)
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        return self._lay_out(QRect(0, 0, width, 0), apply=False)
-
-    def setGeometry(self, rect: QRect) -> None:
-        super().setGeometry(rect)
-        self._lay_out(rect, apply=True)
-
-    def sizeHint(self) -> QSize:
-        return self.minimumSize()
-
-    def minimumSize(self) -> QSize:
-        size = QSize()
-        for item in self._items:
-            size = size.expandedTo(item.minimumSize())
-        m = self.contentsMargins()
-        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
-
-    def _lay_out(self, rect: QRect, apply: bool) -> int:
-        m = self.contentsMargins()
-        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-        x, y, line_h = area.x(), area.y(), 0
-        for item in self._items:
-            if item.isEmpty():
-                continue
-            hint = item.sizeHint()
-            w = min(hint.width(), max(area.width(), 1))
-            h = item.heightForWidth(w) if item.hasHeightForWidth() else hint.height()
-            if x > area.x() and x + w > area.right() + 1:
-                x, y, line_h = area.x(), y + line_h + self._gap, 0
-            if apply:
-                item.setGeometry(QRect(QPoint(x, y), QSize(w, h)))
-            x += w + self._gap
-            line_h = max(line_h, h)
-        return y + line_h - rect.y() + m.bottom()
 
 
 def _breakable(text: str) -> str:
@@ -384,7 +319,7 @@ class PoseFilesPanel(QWidget):
         row.setObjectName("poseFileRow")
         lay = FlowLayout(row)
         path = e.path
-        tick = QCheckBox()
+        tick = QCheckBox("Include")
         tick.setChecked(e.ticked)
         tick.setToolTip("Include this file")
         tick.toggled.connect(lambda on, p=path: self.set_ticked(p, on))

@@ -227,9 +227,15 @@ joint index: thesis φ_i = −`phi_(i+1)`, and `phi_1` is the first segment meas
 - **Sketch**: a drawn fish highlights what the selected row uses: points as dots, vectors as arrows, angles as arcs,
   perpendicular distances as dashed lines. The dropdown switches from the example pose to a ticked file at the trace
   cursor, turned so the swim bladder is in the centre and `v_ref` points up; **Member** picks the family member shown.
-- **Trace plot**: the selected row over time for every ticked file (family members in distinct colours), with the
+  - **+ / − / Fit** zoom in, zoom out and fit the fish (the mouse wheel zooms, dragging pans, double-click fits).
+  - **Key** shows or hides the key that explains the symbols on the sketch.
+  - **Hover** over a part of the fish or an entry of the key to highlight it; a tooltip names it.
+- **Trace plot**: the selected row over time for every ticked file (family members in a colour gradient), with the
   frame window marked. The x axis is in frames or ms; moving the cursor moves the sketch. A summary shows as one number
   per file.
+  - **Palette** chooses the colour gradient (or "distinct" colours); **Background** switches between white and black.
+  - **Save plot…** writes the plot, with its legend, as PNG, SVG or PDF and says where it was saved or why it could not be.
+  - The **legend panel** beside the plot lists every curve and scrolls when it is long.
 - **From library…** adds common tail variables as ordinary, editable rows: segmented tail angle `theta`, local
   segment angle `gamma`, inter-segment angle `phi` and cumulative tail angle `Phi` (each for i = 1..9), `Phi_tot`,
   tail length `L`, lateral tail position `D` (= `lateral(p_t[i], v_inv) / L`), mid-tail (tail points 4–6) and
