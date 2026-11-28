@@ -368,8 +368,11 @@ class PoseFilesPanel(QWidget):
         start.editingFinished.connect(window_changed)
         end.editingFinished.connect(window_changed)
         lay.addWidget(win)
-        lay.addWidget(_group(_caption("From frame:", start), start))
-        lay.addWidget(_group(_caption("To frame:", end), end))
+        for spin, text in ((start, "From frame:"), (end, "To frame:")):
+            group = _group(_caption(text, spin), spin)
+            group.setVisible(e.window is not None)  # only a ticked Window has frames to set
+            win.toggled.connect(group.setVisible)
+            lay.addWidget(group)
         if e.source == "external":
             cut = QCheckBox("Use cut-off")
             cut.setChecked(e.likelihood_cutoff is not None)

@@ -827,8 +827,28 @@ class FishSketch(QWidget):
         return np.array(origin, dtype=float), np.array([[c, -s], [s, c]])
 
     def _scale(self, view: _View) -> float:
-        half = min(self.width(), self.height()) / 2.0 - _MARGIN
-        return max(half, 10.0) / view.extent
+        """Pixels per original pixel at "Fit": the largest scale at which the fish, with the swim bladder at the
+        widget centre, still lies inside the free drawing area (below the control bar, right of the key)."""
+        w, h = float(self.width()), float(self.height())
+        cx, cy = w / 2.0, h / 2.0
+        left_bound = 0.0
+        if self.key_button.isChecked():
+            left_bound = 6.0 + (70.0 if self._key_collapsed else min(240.0, max(150.0, w * 0.42)))
+        room = {  # direction -> free distance from the centre
+            "up": cy - self._bar_bottom() - 6.0 - _MARGIN / 2,
+            "down": h - cy - _MARGIN / 2,
+            "left": cx - left_bound - _MARGIN / 2,
+            "right": w - cx - _MARGIN / 2,
+        }
+        rel = (view.pose - view.origin) @ view.rotation.T
+        ext = {
+            "up": float(max(-rel[:, 1].min(), 0.0)), "down": float(max(rel[:, 1].max(), 0.0)),
+            "left": float(max(-rel[:, 0].min(), 0.0)), "right": float(max(rel[:, 0].max(), 0.0)),
+        }  # fmt: skip
+        scales = [max(room[d], 10.0) / e for d, e in ext.items() if e > 1e-9]
+        if not scales:
+            return max(min(w, h) / 2.0 - _MARGIN, 10.0) / view.extent
+        return min(scales)
 
     # --- scene: screen geometry, hover targets, key and labels ---------------------------------------------------
 
@@ -1136,7 +1156,9 @@ class FishSketch(QWidget):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.Antialiasing)
-            painter.fillRect(self.rect(), QColor("white"))
+            painter.fillRect(self.rect(), self.palette().window())  # the control bar follows the app theme
+            canvas = QRectF(0.0, min(self._bar_bottom(), float(self.height())), float(self.width()), float(self.height()))
+            painter.fillRect(canvas, QColor("white"))  # only the drawing area is white
             view = self._current()
             scene = self._scene()
             self._paint_fish(painter, self.to_screen(view.pose))

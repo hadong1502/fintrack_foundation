@@ -347,8 +347,8 @@ class VariableTable(QWidget):
 
     @staticmethod
     def _edit_style(tint: QColor | None) -> str:
-        if tint is None:
-            return ""
+        if tint is None:  # take the cell's own background (no black box in a dark theme)
+            return "QLineEdit { background: transparent; }"
         return f"QLineEdit {{ background: {tint.name()}; color: {_TINTED_FG.name()}; }}"
 
     @staticmethod

@@ -20,11 +20,12 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QSplitter,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from fintrack.ui.kinematics.flow_layout import FlowLayout
+from fintrack.ui.kinematics.flow_layout import AutoLabel, FlowLayout
 from fintrack.core.kinematics import PoseFileEntry
 from fintrack.core.kinematics.types import Evaluation, ValueType
 
@@ -140,7 +141,6 @@ class TracePlot(QWidget):
         self.legend_panel = QWidget()
         legend_layout = QVBoxLayout(self.legend_panel)
         legend_layout.setContentsMargins(0, 0, 0, 0)
-        legend_layout.addWidget(QLabel("Legend"))
         legend_layout.addWidget(self.legend_list)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.addWidget(self.plot_widget)
@@ -148,11 +148,15 @@ class TracePlot(QWidget):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setSizes([700, 180])
-        self._info = QLabel()
-        self._info.setWordWrap(True)
-        self.save_label = QLabel()  # where the plot was saved, or why it could not be
-        self.save_label.setWordWrap(True)
+        self.splitter.setSizes([800, 150])
+        self.legend_button = QToolButton()
+        self.legend_button.setText("Legend ▾")
+        self.legend_button.setCheckable(True)
+        self.legend_button.setChecked(True)
+        self.legend_button.setToolTip("Show or hide the legend")
+        self.legend_button.toggled.connect(self._update_legend_visibility)
+        self._info = AutoLabel()
+        self.save_label = AutoLabel()  # where the plot was saved, or why it could not be
         # Replaceable (tests): (text, ok) -> shown to the user.
         self.show_save_message: Callable[[str, bool], None] = self._show_save_message
         bar = FlowLayout()
@@ -165,12 +169,19 @@ class TracePlot(QWidget):
             label.setBuddy(box)
             bar.addWidget(_together(label, box))
         bar.addWidget(self.save_button)
+        bar.addWidget(self.legend_button)
+        self.toolbar = bar
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(2)
         layout.addLayout(bar)
         layout.addWidget(self.splitter, 1)
         layout.addWidget(self.save_label)
         layout.addWidget(self._info)
 
+        item = self.plot_widget.getPlotItem()
+        item.layout.setContentsMargins(2, 2, 4, 2)  # the plot takes nearly all of its region
+        item.setTitle(None)
         self._palette = "viridis"
         self._background = "White"
         self._unit = "frames"
@@ -454,6 +465,17 @@ class TracePlot(QWidget):
             painter.drawLine(0, 5, 32, 5)
             painter.end()
             self.legend_list.addItem(QListWidgetItem(QIcon(pix), c.label))
+        self._update_legend_visibility()
+
+    def _update_legend_visibility(self, *_args) -> None:
+        """The legend panel takes no room when there is nothing to list or the user collapsed it."""
+        shown = self.legend_button.isChecked() and self.legend_list.count() > 0
+        self.legend_button.setText("Legend ▾" if self.legend_button.isChecked() else "Legend ▸")
+        self.legend_panel.setVisible(shown)
+        if shown:
+            width = max(self.legend_list.sizeHintForColumn(0) + 24, 120)
+            total = max(self.splitter.width(), 400)
+            self.splitter.setSizes([total - min(width, 200), min(width, 200)])
 
     def _fill(self) -> None:
         name, items = self._name, self._items

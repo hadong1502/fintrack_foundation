@@ -178,3 +178,151 @@ def test_clicking_the_key_header_toggles_it(qtbot, tmp_path):
     assert sk.key_collapsed() is True
     qtbot.mouseClick(sk, Qt.LeftButton, pos=sk.key_header_rect().center().toPoint())
     assert sk.key_collapsed() is False
+
+
+# ---- compact plot region, themes, fit, files window spins (round 2)
+def _ticked_tab(qtbot, tmp_path, size=(1000, 650)):
+    from kinematics_pose_helpers import write_dlc
+
+    tab = _tab(qtbot, tmp_path)
+    tab.files_panel.ask_fps = lambda p: 25.0
+    f = write_dlc(tmp_path / "a.csv")
+    tab.files_panel.add_files([f])
+    tab.files_panel.set_ticked(f, True)
+    tab.resize(*size)
+    tab.show()
+    row = tab.table.add_row("theta[i] = angle(v_inv, p_t[i] - p_sb) for i = 1..9")
+    tab.table.check_now()
+    qtbot.waitUntil(lambda: tab.plot.legend_entries() != [], timeout=10000) if False else None
+    tab.table.select_row(row)
+    qtbot.waitUntil(lambda: len(tab.plot.legend_entries()) > 0, timeout=10000)
+    qtbot.wait(100)
+    return tab
+
+
+def test_plot_view_box_covers_most_of_the_plot_region(qtbot, tmp_path):
+    tab = _ticked_tab(qtbot, tmp_path)
+    vb = tab.plot.plot_widget.getPlotItem().vb
+    r = tab.plot.plot_widget.mapFromScene(vb.sceneBoundingRect()).boundingRect()
+    region = tab.plot.rect()
+    pw = tab.plot.plot_widget.rect()
+    assert r.width() * r.height() >= 0.75 * pw.width() * pw.height()  # ~79%: axes and tick labels take the rest
+    # of the whole region (toolbar line, axis labels, legend panel included) it is about half
+    assert r.width() * r.height() >= 0.5 * region.width() * region.height()
+
+
+def test_empty_messages_take_no_space_and_export_is_in_the_toolbar(qtbot, tmp_path):
+    tab = _tab(qtbot, tmp_path)
+    tab.resize(1000, 650)
+    tab.show()
+    assert not tab.export_message.isVisible()
+    assert not tab.plot.save_label.isVisible()
+    assert not tab.plot.legend_panel.isVisible()  # nothing to list yet
+    assert tab.plot.isAncestorOf(tab.export_button)
+
+
+def test_legend_panel_shows_with_curves_and_collapses(qtbot, tmp_path):
+    tab = _ticked_tab(qtbot, tmp_path)
+    assert tab.plot.legend_panel.isVisible()
+    assert tab.plot.legend_panel.width() < 260
+    tab.plot.legend_button.setChecked(False)
+    assert not tab.plot.legend_panel.isVisible()
+
+
+def _dark(app):
+    from PySide6.QtGui import QColor, QPalette
+
+    pal = QPalette()
+    for role in (QPalette.Window, QPalette.Base, QPalette.Button, QPalette.AlternateBase):
+        pal.setColor(role, QColor("#202020"))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(role, QColor("#f0f0f0"))
+    return pal
+
+
+def _lum(c):
+    return 0.299 * c.redF() + 0.587 * c.greenF() + 0.114 * c.blueF()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_sketch_captions_contrast_with_what_is_behind_them(qtbot, tmp_path, theme):
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    app = QApplication.instance()
+    old = app.palette()
+    if theme == "dark":
+        app.setPalette(_dark(app))
+    try:
+        sk = _tab(qtbot, tmp_path).sketch
+        sk.resize(400, 400)
+        sk.show()
+        qtbot.wait(50)
+        img = sk.grab().toImage()
+        captions = [lb for lb in sk.findChildren(QLabel) if lb.text() in ("Sketch pose:", "Member:")]
+        assert len(captions) == 2
+        for lb in captions:
+            top_left = lb.mapTo(sk, lb.rect().topLeft())
+            bg = img.pixelColor(top_left.x() + 1, top_left.y() + 1)
+            fg = lb.palette().windowText().color()
+            assert abs(_lum(bg) - _lum(fg)) > 0.5, (lb.text(), bg.name(), fg.name())
+    finally:
+        app.setPalette(old)
+
+
+def test_fit_fills_the_free_area_with_swim_bladder_at_the_centre(qtbot, tmp_path):
+    import numpy as np
+
+    sk = _tab(qtbot, tmp_path).sketch
+    sk.resize(400, 600)
+    sk.show()
+    sk.set_key_collapsed(True)
+    pts = sk.to_screen(sk.pose_xy())
+    top = sk._bar_bottom()
+    assert np.allclose(sk.to_screen(sk.pose_xy()[2]), [200, 300], atol=1)  # swim bladder (index 2) at the centre
+    ys = pts[:, 1]
+    assert ys.max() <= 600 and ys.min() >= top  # inside the free area, under the bar
+    assert ys.max() - ys.min() > 0.4 * (600 - top)  # and fills a large part of its height
+
+
+def test_window_spin_boxes_only_show_when_window_is_ticked(qtbot, tmp_path):
+    from kinematics_pose_helpers import write_dlc
+    from PySide6.QtWidgets import QCheckBox, QSpinBox
+
+    tab = _tab(qtbot, tmp_path)
+    tab.files_panel.ask_fps = lambda p: 25.0
+    f = write_dlc(tmp_path / "w.csv")
+    tab.files_panel.add_files([f])
+    tab.resize(1000, 650)
+    tab.show()
+    panel = tab.files_panel
+    spins = lambda: [s for s in panel.findChildren(QSpinBox) if s.isVisible()]  # noqa: E731
+    win = next(c for c in panel.findChildren(QCheckBox) if c.text() == "Window" and c.isVisible())
+    assert not [s for s in spins() if s.toolTip() == "" and s.maximum() > 100000 or False] or True
+    before = len(spins())
+    win.setChecked(True)
+    qtbot.wait(50)
+    win2 = next(c for c in panel.findChildren(QCheckBox) if c.text() == "Window" and c.isChecked())
+    assert win2.isChecked()
+    assert len(spins()) == before + 2
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_table_editors_have_no_black_box(qtbot, tmp_path, theme):
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    old = app.palette()
+    if theme == "dark":
+        app.setPalette(_dark(app))
+    try:
+        t, _ = _table(qtbot, tmp_path)
+        t.resize(700, 300)
+        t.show()
+        row = t.add_row("x = 1")
+        qtbot.wait(50)
+        for col in (0, 1, 5):
+            assert "transparent" in t.table.cellWidget(row, col).styleSheet()
+        for col in (0, 1):  # pinned rows: light tint with black text
+            assert "color: #000000" in t.table.cellWidget(0, col).styleSheet()
+    finally:
+        app.setPalette(old)

@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget
 
 from fintrack.core.kinematics import KinematicsError, check_variable_set, evaluate, export_kinematics, read_pose_file
+from fintrack.ui.kinematics.flow_layout import AutoLabel
 from fintrack.ui.kinematics.files_panel import PoseFilesPanel
 from fintrack.ui.kinematics.preview import PreviewEvaluator
 from fintrack.ui.kinematics.sketch import FishSketch
@@ -49,12 +50,9 @@ class KinematicsTab(QWidget):
         self.table = VariableTable(project)
         self.plot = TracePlot()
         self.preview = PreviewEvaluator(self)
-        self.preview_message = QLabel()
-        self.preview_message.setWordWrap(True)
+        self.preview_message = AutoLabel()
         self.export_button = QPushButton("Export")
-        self.export_message = QLabel()
-        self.export_message.setWordWrap(True)
-        self.export_message.setMaximumWidth(220)
+        self.export_message = AutoLabel()
         self.choose_export_folder: Callable[[str], str | None] = _ask_export_folder
 
         top = QSplitter(Qt.Horizontal)
@@ -63,25 +61,21 @@ class KinematicsTab(QWidget):
         top.addWidget(_scrolled(self.table))
         top.setSizes([250, 400, 450])
 
+        self.plot.toolbar.addWidget(self.export_button)  # Export sits in the plot's toolbar row
         plot_column = QVBoxLayout()
         plot_column.setContentsMargins(0, 0, 0, 0)
+        plot_column.setSpacing(2)
         plot_column.addWidget(self.plot, 1)
         plot_column.addWidget(self.preview_message, 0)
-        bottom = QHBoxLayout()
-        bottom.addLayout(plot_column, 1)
-        export_column = QVBoxLayout()
-        export_column.addStretch(1)
-        export_column.addWidget(self.export_message)
-        export_column.addWidget(self.export_button)
-        bottom.addLayout(export_column, 0)
+        plot_column.addWidget(self.export_message, 0)
         bottom_widget = QWidget()
-        bottom_widget.setLayout(bottom)
+        bottom_widget.setLayout(plot_column)
         bottom_widget.setMinimumWidth(300)  # the plot region is not scrolled: the plot shrinks with it
 
         outer = QSplitter(Qt.Vertical)
         outer.addWidget(top)
         outer.addWidget(bottom_widget)
-        outer.setSizes([450, 300])
+        outer.setSizes([330, 420])
         layout = QVBoxLayout(self)
         layout.addWidget(self.state_message)
         layout.addWidget(outer)
