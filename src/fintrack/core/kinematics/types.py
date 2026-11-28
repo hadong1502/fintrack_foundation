@@ -35,17 +35,30 @@ KEYPOINT_NAMES = ("p_eyeL", "p_eyeR", "p_sb") + tuple(f"p_t{i}" for i in range(1
 
 @dataclass(frozen=True)
 class Definition:
-    """One row of the variable table."""
+    """One row of the variable table: the formula ``text`` plus a free-text Name (``label``) and ``note``."""
 
     text: str
     pinned: bool = False
+    label: str = ""
+    note: str = ""
 
     def to_dict(self) -> dict:
-        return {"text": self.text, "pinned": self.pinned}
+        d = {"text": self.text, "pinned": self.pinned}
+        if self.label:  # written only when set, so files without names stay as before
+            d["label"] = self.label
+        if self.note:
+            d["note"] = self.note
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> Definition:
-        return cls(text=d["text"], pinned=d.get("pinned") is True)  # only JSON true pins a row
+        label, note = d.get("label"), d.get("note")
+        return cls(
+            text=d["text"],
+            pinned=d.get("pinned") is True,  # only JSON true pins a row
+            label=label if isinstance(label, str) else "",
+            note=note if isinstance(note, str) else "",
+        )
 
 
 @dataclass(frozen=True)
@@ -173,9 +186,9 @@ class KinematicsState:
 
 @dataclass(frozen=True)
 class LibraryEntry:
-    """A named set of definitions the user can add from the library."""
+    """A named set of definitions the user can add from the library. ``title`` is the entry's Name and
+    ``description`` its Note; its own row (the last definition) carries both as its label and note."""
 
     title: str
     definitions: tuple[Definition, ...]
     description: str
-    thesis_note: str
