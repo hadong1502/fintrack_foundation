@@ -11,6 +11,12 @@ DeepLabCut model (zf_foundation shuffle 4):
 
 Status: in development.
 
+## Demo run 
+
+https://github.com/user-attachments/assets/ee86fd0a-884a-483c-a3c1-e6d4400d7c83
+
+
+
 ## Install
 
 fintrack runs in its own conda environment called `fintrack`, separate from your other DeepLabCut environments.
