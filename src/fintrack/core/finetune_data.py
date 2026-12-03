@@ -142,11 +142,27 @@ def sweep_temp_roots(library_root: Path) -> list[Path]:
     return removed
 
 
+# data/ in the fintrack checkout (src/fintrack/core/ -> repository root). The downloadable model zip puts the full base
+# training set there, so people who cloned fintrack need no setting.
+CHECKOUT_DATA_DIR = Path(__file__).resolve().parents[3] / "data"
+
+
 def default_full_set_dir(library: ModelLibrary) -> Path | None:
-    """The base model's source project (its settings["source_project"]), if recorded."""
+    """The base model's source project (its settings["source_project"]), if recorded.
+
+    When that folder is not on this computer but a folder of the same name is in the checkout's data/ folder, that
+    one is used instead.
+    """
     base = next((m for m in library.list() if m.is_base), None)
     source = base.settings.get("source_project") if base is not None else None
-    return Path(source) if source else None
+    if not source:
+        return None
+    recorded = Path(source)
+    if not recorded.is_dir():
+        local = CHECKOUT_DATA_DIR / re.split(r"[\\/]", str(source).rstrip("\\/"))[-1]
+        if local.is_dir():
+            return local
+    return recorded
 
 
 def _documentation_pickles(folder: Path, shuffle: int | None = None) -> list[Path]:
