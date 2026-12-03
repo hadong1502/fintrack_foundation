@@ -11,9 +11,9 @@ DeepLabCut model (zf_foundation shuffle 4):
 
 Status: in development.
 
-Getting started takes four steps: [install fintrack](#install), [download the model](#download-the-base-model-and-training-data),
-[start it](#first-start) and [import the model](#import-the-base-model). Then follow
-[A typical session](#a-typical-session).
+Getting started takes five steps: [get the code](#get-the-code), [install fintrack](#install),
+[download the model](#download-the-base-model-and-training-data), [start it](#first-start) and
+[import the model](#import-the-base-model). Then follow [A typical session](#a-typical-session).
 
 ## Requirements
 
@@ -22,34 +22,35 @@ Getting started takes four steps: [install fintrack](#install), [download the mo
 - About 10 GB of free disk space: the environment, plus 3 GB for the model and training data.
 - Optional: an NVIDIA GPU with an up-to-date driver. Without one, fintrack runs on the CPU (slower).
 
+## Get the code
+
+Clone it with git:
+
+```
+git clone https://github.com/hadong1502/fintrack_foundation.git
+```
+
+or, on the GitHub page, click **Code → Download ZIP** and extract it. In this README, "the fintrack folder" means the
+folder that holds `README.md`, `src/` and `tests/`. Its full path must contain only plain (ASCII) characters, with no
+accents and no other special characters.
+
 ## Install
 
-1. **Get the code.** Either clone it with git:
+fintrack runs in its own conda environment called `fintrack`, separate from your other DeepLabCut environments.
+Open an **Anaconda Prompt**, go to the fintrack folder (`cd fintrack_foundation`) and run this once:
 
-   ```
-   git clone https://github.com/hadong1502/fintrack_foundation.git
-   cd fintrack_foundation
-   ```
+```
+conda env create -f environment.yml
+```
 
-   or, on the GitHub page, click **Code → Download ZIP** and extract it. In this README, "the fintrack folder" means
-   the folder that holds `README.md`, `src/` and `tests/`. Its full path must contain only plain (ASCII)
-   characters, with no accents and no other special characters.
-
-2. **Create the environment.** fintrack runs in its own conda environment called `fintrack`, separate from your
-   other DeepLabCut environments. Open an **Anaconda Prompt**, go to the fintrack folder and run once:
-
-   ```
-   conda env create -f environment.yml
-   ```
-
-   This one command creates the environment and installs fintrack into it. It takes a while: it downloads
-   DeepLabCut and PyTorch.
+This one command creates the environment and installs fintrack into it. It takes a while: it downloads DeepLabCut
+and PyTorch.
 
 Notes:
 
-- **Updating.** Get the new version (`git pull`, or download the ZIP again), then run `pip install -e .` in the
-  fintrack folder with the environment active (`conda activate fintrack`). This is needed only when the update
-  changes fintrack's requirements or commands; code changes take effect without it.
+- To update fintrack: get the new version (`git pull`, or download the ZIP again), then run `pip install -e .` in the
+  fintrack folder with the environment active (`conda activate fintrack`); this update step is needed only when the
+  update changes fintrack's requirements or commands, since code changes take effect without it.
 - **Do not upgrade DeepLabCut.** The environment pins DeepLabCut `3.0.0rc3`; fine-tuning relies on that version's
   internals. With another version, fine-tuning stops with the message "Fine-tuning needs DeepLabCut 3.0.0rc3".
 
