@@ -15,6 +15,12 @@ Getting started takes five steps: [get the code](#get-the-code), [install fintra
 [download the model](#download-the-base-model-and-training-data), [start it](#first-start) and
 [import the model](#import-the-base-model). Then follow [A typical session](#a-typical-session).
 
+## Demo run 
+
+https://github.com/user-attachments/assets/ee86fd0a-884a-483c-a3c1-e6d4400d7c83
+
+
+
 ## Requirements
 
 - Windows 10 or 11.
