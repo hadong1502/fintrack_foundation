@@ -58,6 +58,10 @@ fintrack_foundation/
 Both folders are ignored by git. The path to this folder must contain only plain (ASCII) characters. The zip's own
 `README_DATA.md` repeats these steps.
 
+> **Note:** step 3 in the zip's `README_DATA.md` (`FINTRACK_BASE_PACKAGE`) is only for developers who run the
+> automated tests. If you just use the app, skip it. The tests also find the model in `models/base/zf_foundation_s4`
+> without it.
+
 ## Import the base model package
 
 fintrack needs the base model (the `zf_foundation_s4` package) once:
@@ -300,7 +304,8 @@ Qt tests run headless (`QT_QPA_PLATFORM=offscreen` is set by `tests/conftest.py`
 package, a GPU, or a long run are marked `model`, `gpu` and `slow`; skip them with e.g. `-m "not slow"`.
 
 The end-to-end test runs a demo and a full annotation run on one real lab video with the base model (it needs the
-base package and a video). It is skipped when either is missing:
+base package and a video). It is skipped when either is missing. The tests look for the base package in
+`models/base/zf_foundation_s4` first; set `FINTRACK_BASE_PACKAGE` only if you keep it somewhere else:
 
 ```
 set FINTRACK_BASE_PACKAGE=C:\path\to\fintrack_foundation\models\base\zf_foundation_s4
