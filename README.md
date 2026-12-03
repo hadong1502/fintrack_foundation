@@ -11,68 +11,118 @@ DeepLabCut model (zf_foundation shuffle 4):
 
 Status: in development.
 
+Getting started takes four steps: [install fintrack](#install), [download the model](#download-the-base-model-and-training-data),
+[start it](#first-start) and [import the model](#import-the-base-model). Then follow
+[A typical session](#a-typical-session).
+
+## Requirements
+
+- Windows 10 or 11.
+- [Anaconda](https://www.anaconda.com/download) or [Miniconda](https://docs.conda.io/en/latest/miniconda.html).
+- About 10 GB of free disk space: the environment, plus 3 GB for the model and training data.
+- Optional: an NVIDIA GPU with an up-to-date driver. Without one, fintrack runs on the CPU (slower).
+
 ## Install
 
-fintrack runs in its own conda environment called `fintrack`, separate from your other DeepLabCut environments.
-Open an Anaconda Prompt, go to the fintrack folder and run this once (Windows):
+1. **Get the code.** Either clone it with git:
 
-```
-conda env create -f environment.yml
-```
+   ```
+   git clone https://github.com/hadong1502/fintrack_foundation.git
+   cd fintrack_foundation
+   ```
 
-This one command creates the environment and installs fintrack into it. Start it as described under First start.
+   or, on the GitHub page, click **Code → Download ZIP** and extract it. In this README, "the fintrack folder" means
+   the folder that holds `README.md`, `src/` and `tests/`. Its full path must contain only plain (ASCII)
+   characters, with no accents and no other special characters.
+
+2. **Create the environment.** fintrack runs in its own conda environment called `fintrack`, separate from your
+   other DeepLabCut environments. Open an **Anaconda Prompt**, go to the fintrack folder and run once:
+
+   ```
+   conda env create -f environment.yml
+   ```
+
+   This one command creates the environment and installs fintrack into it. It takes a while: it downloads
+   DeepLabCut and PyTorch.
 
 Notes:
 
-- To update fintrack after getting a new version of this folder, run `pip install -e .` in the fintrack folder with
-  the environment active (`conda activate fintrack`). This is needed only when the update changes fintrack's
-  requirements or commands; code changes take effect without it.
+- **Updating.** Get the new version (`git pull`, or download the ZIP again), then run `pip install -e .` in the
+  fintrack folder with the environment active (`conda activate fintrack`). This is needed only when the update
+  changes fintrack's requirements or commands; code changes take effect without it.
 - **Do not upgrade DeepLabCut.** The environment pins DeepLabCut `3.0.0rc3`; fine-tuning relies on that version's
   internals. With another version, fine-tuning stops with the message "Fine-tuning needs DeepLabCut 3.0.0rc3".
-- For the GPU you need an up-to-date NVIDIA driver. Without a GPU, fintrack runs on the CPU (slower).
-
-## First start
-
-```
-conda activate fintrack
-fintrack
-```
-
-(`python -m fintrack` does the same.) A start dialog asks you to create a new project or open an existing one. The
-status bar at the bottom shows which device (GPU or CPU) fintrack is using.
 
 ## Download the base model and training data
 
-The model and its labelled training data are not in this repository. Download them (about 2.8 GB) here:
+The model and its labelled training data are not in this repository. Download them (about 3 GB) here:
 
-**[fintrack_zf_foundation_s4_model_and_data.zip](DRIVE_LINK_HERE)**
+**[fintrack_zf_foundation_s4_model_and_data.zip](https://drive.google.com/file/d/1yRJToaKL62TxRQz8a7t_WqeHV77lxDBq/view?usp=sharing)**
 
-Extract the zip **into the root of this folder** (the one holding `README.md`, `src/` and `tests/`). You then have:
+Extract the zip **into the fintrack folder**, so that you get:
 
 ```text
 fintrack_foundation/
+├── README.md, src/, tests/, ...
 ├── models/base/zf_foundation_s4/          the base model, including its replay set (400 labelled frames)
 └── data/zf_foundation-zfpose-2026-11-19/  the full labelled training set (1908 frames), only for fine-tuning
 ```
 
-Both folders are ignored by git. The path to this folder must contain only plain (ASCII) characters. The zip's own
+Both folders are ignored by git, so updating fintrack with `git pull` leaves them alone. The zip's own
 `README_DATA.md` repeats these steps.
 
 > **Note:** step 3 in the zip's `README_DATA.md` (`FINTRACK_BASE_PACKAGE`) is only for developers who run the
 > automated tests. If you just use the app, skip it. The tests also find the model in `models/base/zf_foundation_s4`
 > without it.
 
-## Import the base model package
+## First start
 
-fintrack needs the base model (the `zf_foundation_s4` package) once:
+In an Anaconda Prompt:
+
+```
+conda activate fintrack
+fintrack
+```
+
+(`python -m fintrack` does the same; [Desktop shortcut](#desktop-shortcut) lets you start it with a double-click.) A
+start dialog asks you to create a **New project…** (choose an empty folder; fintrack keeps the project's settings,
+labels and run history there) or to **Open project…**. The window has five tabs: **Annotate**, **Fine-tune**,
+**Models**, **Settings** and **Kinematics**. The status bar at the bottom shows which device (GPU or CPU) fintrack
+is using.
+
+## Import the base model
+
+fintrack needs the base model once per computer:
 
 1. Open the **Models** tab.
-2. Click **Import** and choose the `models/base/zf_foundation_s4` folder (or a `.zip` of it).
-3. The imported model becomes the default model.
+2. Click **Import folder…** and choose `models/base/zf_foundation_s4` in the fintrack folder. **Import package…**
+   takes a `.zip` of a model instead.
+3. The imported model becomes the default model. fintrack keeps its own copy, so you could delete the extracted
+   folder afterwards, but keep it if you want to run the tests.
 
-To fine-tune with the **Full base training set**, also set **Settings → Full base training set folder** to the
-absolute path of `data/zf_foundation-zfpose-2026-11-19`. The **replay set** comes inside the model and needs no
-setting. **New labels only** needs neither.
+Fine-tuning has three choices of training data, and all three work after this import:
+- **Replay set**: comes inside the model.
+- **Full base training set**: fintrack finds it in `data/zf_foundation-zfpose-2026-11-19` automatically. If you
+  keep that folder somewhere else, set **Settings → Full base training set folder** to it.
+- **New labels only**: uses only your own labels.
+
+## A typical session
+
+1. **Annotate** tab: **Add videos…** to the project, and tick the ones to work on.
+   - Adjust brightness and contrast if the fish is hard to see (**Auto-adjust** suggests settings).
+   - Click **Demo run** to check the model on the current frame.
+   - Click **Run…**, choose an output folder, and fintrack annotates every ticked video. See
+     [Annotate outputs](#annotate-outputs).
+2. **Fine-tune** tab, when the model makes mistakes on your videos:
+   - Choose frames (**Add frame** or **Auto-select**), then **Label frames**.
+   - Check them in **Review labels**.
+   - Click **Start fine-tune**. The new model appears in the **Models** tab; set it as the default to use it.
+   See [Review labels](#review-labels) and [Fine-tune](#fine-tune).
+3. **Kinematics** tab: tick the pose files from your annotation runs, or **Add pose file…** for DeepLabCut files
+   made elsewhere.
+   - Add variables with **From library…** (tail angles, lateral position, velocities…) or type your own formulas.
+   - Check the traces and the fish sketch.
+   - Click **Export**. See [Kinematics](#kinematics).
 
 ## Desktop shortcut
 
@@ -93,9 +143,9 @@ The **Settings** tab is stored per user (`%LOCALAPPDATA%\fintrack\settings.json`
 - **Device**: Automatic (GPU if available), GPU or CPU. Takes effect the next time fintrack starts. If the GPU is
   not available, fintrack uses the CPU and says so in the status bar.
 - **Full base training set**: the folder of the DeepLabCut project that holds the full base training set, used by
-  fine-tuning with "full" training data. With the downloaded data, set it to the absolute path of
-  `data/zf_foundation-zfpose-2026-11-19`. Left empty, fintrack looks for the base model's original project, which
-  exists only on the lab's drive.
+  fine-tuning with "full" training data. Leave it empty to use the downloaded set in
+  `data/zf_foundation-zfpose-2026-11-19` (or, on the lab's computers, the base model's original project); set it
+  only if you keep the training set somewhere else.
 - **Default filters**: tail-chain search, likelihood cut-off, speed limit and gap fill that new projects start
   with. A project that already has its own filter settings keeps them.
 
