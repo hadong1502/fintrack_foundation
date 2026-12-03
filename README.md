@@ -41,13 +41,34 @@ fintrack
 (`python -m fintrack` does the same.) A start dialog asks you to create a new project or open an existing one. The
 status bar at the bottom shows which device (GPU or CPU) fintrack is using.
 
+## Download the base model and training data
+
+The model and its labelled training data are not in this repository. Download them (about 2.8 GB) here:
+
+**[fintrack_zf_foundation_s4_model_and_data.zip](DRIVE_LINK_HERE)**
+
+Extract the zip **into the root of this folder** (the one holding `README.md`, `src/` and `tests/`). You then have:
+
+```text
+fintrack_foundation/
+├── models/base/zf_foundation_s4/          the base model, including its replay set (400 labelled frames)
+└── data/zf_foundation-zfpose-2026-11-19/  the full labelled training set (1908 frames), only for fine-tuning
+```
+
+Both folders are ignored by git. The path to this folder must contain only plain (ASCII) characters. The zip's own
+`README_DATA.md` repeats these steps.
+
 ## Import the base model package
 
 fintrack needs the base model (the `zf_foundation_s4` package) once:
 
 1. Open the **Models** tab.
-2. Click **Import** and choose the `zf_foundation_s4` folder (or its `.zip` file).
+2. Click **Import** and choose the `models/base/zf_foundation_s4` folder (or a `.zip` of it).
 3. The imported model becomes the default model.
+
+To fine-tune with the **Full base training set**, also set **Settings → Full base training set folder** to the
+absolute path of `data/zf_foundation-zfpose-2026-11-19`. The **replay set** comes inside the model and needs no
+setting. **New labels only** needs neither.
 
 ## Desktop shortcut
 
@@ -68,7 +89,9 @@ The **Settings** tab is stored per user (`%LOCALAPPDATA%\fintrack\settings.json`
 - **Device**: Automatic (GPU if available), GPU or CPU. Takes effect the next time fintrack starts. If the GPU is
   not available, fintrack uses the CPU and says so in the status bar.
 - **Full base training set**: the folder of the DeepLabCut project that holds the full base training set, used by
-  fine-tuning with "full" training data. Leave it empty to use the base model's own project.
+  fine-tuning with "full" training data. With the downloaded data, set it to the absolute path of
+  `data/zf_foundation-zfpose-2026-11-19`. Left empty, fintrack looks for the base model's original project, which
+  exists only on the lab's drive.
 - **Default filters**: tail-chain search, likelihood cut-off, speed limit and gap fill that new projects start
   with. A project that already has its own filter settings keeps them.
 
@@ -280,7 +303,7 @@ The end-to-end test runs a demo and a full annotation run on one real lab video 
 base package and a video). It is skipped when either is missing:
 
 ```
-set FINTRACK_BASE_PACKAGE=C:\path\to\zf_foundation_s4
+set FINTRACK_BASE_PACKAGE=C:\path\to\fintrack_foundation\models\base\zf_foundation_s4
 set FINTRACK_E2E_VIDEO=C:\path\to\video.avi
 python -m pytest tests/test_end_to_end.py
 ```
